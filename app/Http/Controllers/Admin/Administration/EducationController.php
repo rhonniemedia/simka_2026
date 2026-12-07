@@ -10,6 +10,7 @@ use App\Models\EmploymentStatus;
 use App\Models\PersonnelType;
 use App\Models\Position;
 use App\Services\Staff\StaffDocumentService;
+use App\Support\DegreeFormatter;
 use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Auth;
@@ -229,6 +230,7 @@ class EducationController extends Controller
         $staff = Data::findOrFail($id);
 
         try {
+            $this->normalizeDegreeInput($request);
             $validated = $request->validate($this->rules(), $this->messages(), $this->attributes());
 
             // Data pendidikan dan berkas disimpan dalam satu transaksi:
@@ -277,6 +279,7 @@ class EducationController extends Controller
         $education = $staff->educations()->findOrFail($edu_id);
 
         try {
+            $this->normalizeDegreeInput($request);
             $validated = $request->validate($this->rules($education), $this->messages(), $this->attributes());
 
             DB::transaction(function () use ($request, $education, $validated) {
@@ -394,6 +397,7 @@ class EducationController extends Controller
             'degree_abbreviation' => 'nullable|string|max:255',
             'degree_position' => 'nullable|in:depan,belakang',
             'is_linear' => 'nullable|boolean',
+            'verification_status' => 'nullable|in:draft,verified,rejected',
             'file_ijazah' => $pdf,
             'file_transcript' => $pdf,
             self::TRANSCRIPT_FIELDS['number'] => [
@@ -431,6 +435,7 @@ class EducationController extends Controller
             'certificate_date.date' => 'Tanggal Ijazah tidak valid.',
             'graduation_date.date' => 'Tanggal Lulus tidak valid.',
             'degree_position.in' => 'Posisi Gelar tidak valid.',
+            'verification_status.in' => 'Status verifikasi data pendidikan tidak valid.',
 
             // Berkas Ijazah
             'file_ijazah.mimes' => 'Berkas Ijazah harus berformat PDF.',
@@ -473,6 +478,7 @@ class EducationController extends Controller
             'degree_abbreviation' => 'Singkatan Gelar',
             'degree_position' => 'Posisi Gelar',
             'is_linear' => 'Linearitas',
+            'verification_status' => 'Status Verifikasi Pendidikan',
             'file_ijazah' => 'Berkas Ijazah',
             'file_transcript' => 'Berkas Transkrip Nilai',
             'status_ijazah' => 'Status Ijazah',
@@ -492,11 +498,19 @@ class EducationController extends Controller
      */
     private function educationData(array $validated): array
     {
-        return Arr::except($validated, [
+        $data = Arr::except($validated, [
             ...array_keys(self::DOCUMENT_FIELDS),
             ...array_values(self::STATUS_FIELDS),
             ...array_values(self::TRANSCRIPT_FIELDS),
         ]);
+
+        // verification_status (milik riwayat) tidak boleh menjadi NULL:
+        // bila tidak terkirim/kosong, biarkan nilai lama (default DB: draft).
+        if (blank($data['verification_status'] ?? null)) {
+            unset($data['verification_status']);
+        }
+
+        return $data;
     }
 
     /**
@@ -601,6 +615,24 @@ class EducationController extends Controller
 
             $education->attachDocument($request->file($field), $code, $meta);
         }
+    }
+
+    /**
+     * Rapikan singkatan gelar (S.Pd -> S.Pd.) dan isi saran posisi gelar
+     * bila operator tidak memilihnya. Dipanggil sebelum validasi.
+     * Perubahan gelar otomatis menyinkronkan gelar pegawai lewat
+     * EducationHistoryObserver, tetapi hanya untuk riwayat berstatus verified.
+     */
+    private function normalizeDegreeInput(Request $request): void
+    {
+        $abbr = DegreeFormatter::normalize($request->input('degree_abbreviation'));
+
+        $request->merge([
+            'degree_abbreviation' => $abbr,
+            'degree_position'     => $request->filled('degree_position')
+                ? $request->input('degree_position')
+                : DegreeFormatter::suggestPosition($abbr),
+        ]);
     }
 
     /**

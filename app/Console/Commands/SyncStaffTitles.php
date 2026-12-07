@@ -2,82 +2,46 @@
 
 namespace App\Console\Commands;
 
-use Illuminate\Console\Command;
 use App\Models\Data;
-use App\Models\EducationHistory;
+use App\Services\StaffTitleService;
+use Illuminate\Console\Command;
 
 class SyncStaffTitles extends Command
 {
-    /**
-     * Nama perintah yang akan diketik di terminal.
-     */
-    protected $signature = 'staff:sync-titles';
+    protected $signature = 'staff:sync-titles {--staff= : ID pegawai tertentu (opsional)}';
 
-    /**
-     * Deskripsi singkat tentang command ini.
-     */
-    protected $description = 'Men-generate dan menyinkronkan ulang gelar depan dan belakang seluruh pegawai berdasarkan riwayat pendidikan.';
+    protected $description = 'Menyinkronkan ulang gelar depan dan belakang pegawai dari riwayat pendidikan yang sudah verified.';
 
-    /**
-     * Eksekusi command.
-     */
-    public function handle()
+    public function handle(StaffTitleService $titles): int
     {
-        $this->info('Memulai sinkronisasi gelar pegawai...');
+        $query = Data::query()->select('id');
 
-        // Ambil seluruh data pegawai
-        $staffs = Data::all();
-
-        if ($staffs->isEmpty()) {
-            $this->warn('Tidak ada data pegawai ditemukan.');
-            return;
+        if ($id = $this->option('staff')) {
+            $query->whereKey($id);
         }
 
-        // Membuat progress bar di terminal
-        $bar = $this->output->createProgressBar($staffs->count());
+        $total = (clone $query)->count();
+
+        if ($total === 0) {
+            $this->warn('Tidak ada data pegawai ditemukan.');
+            return self::SUCCESS;
+        }
+
+        $this->info("Menyinkronkan gelar {$total} pegawai...");
+        $bar = $this->output->createProgressBar($total);
         $bar->start();
 
-        foreach ($staffs as $staff) {
-            $this->generateAndSyncTitles($staff->id);
-            $bar->advance();
-        }
+        $query->chunkById(200, function ($staffs) use ($titles, $bar) {
+            foreach ($staffs as $staff) {
+                $titles->sync($staff->id);
+                $bar->advance();
+            }
+        });
 
         $bar->finish();
-
         $this->newLine(2);
-        $this->info('Sinkronisasi gelar untuk ' . $staffs->count() . ' pegawai telah selesai!');
-    }
+        $this->info('Selesai.');
 
-    /**
-     * Logika generator (sama persis dengan yang ada di Observer).
-     */
-    private function generateAndSyncTitles(string $staffId): void
-    {
-        $educations = EducationHistory::where('staff_id', $staffId)
-            ->where('verification_status', 'verified')
-            ->whereNotNull('degree_abbreviation')
-            ->orderBy('graduation_date', 'asc') // Urutkan dari lulusan paling lama ke terbaru
-            ->get();
-
-        $frontTitles = [];
-        $backTitles = [];
-
-        foreach ($educations as $edu) {
-            $degree = trim($edu->degree_abbreviation);
-
-            if ($edu->degree_position === 'depan') {
-                array_unshift($frontTitles, $degree);
-            } elseif ($edu->degree_position === 'belakang') {
-                $backTitles[] = $degree;
-            }
-        }
-
-        $frontString = !empty($frontTitles) ? implode(' ', $frontTitles) : null;
-        $backString = !empty($backTitles) ? implode(', ', $backTitles) : null;
-
-        Data::where('id', $staffId)->update([
-            'front_title' => $frontString,
-            'back_title'  => $backString
-        ]);
+        return self::SUCCESS;
     }
 }

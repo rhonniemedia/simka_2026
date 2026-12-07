@@ -219,6 +219,19 @@ $errorClass = 'text-[11px] text-error mt-1.5 font-medium';
                                 :value="$education->degree_position ?? ''"
                                 placeholder="-- Pilih --" />
                             <p class="{{ $errorClass }}" x-show="err('degree_position')" x-cloak x-text="err('degree_position')"></p>
+                            <p class="text-[11px] text-secondary mt-1">Dikosongkan = diisi otomatis (S.Pd., M.T., dst. di belakang; Dr., Prof., Ir. di depan).</p>
+                        </div>
+                    </div>
+
+                    {{-- Status Verifikasi Data Pendidikan (memicu sinkron gelar pegawai) --}}
+                    <div class="md:col-span-2 p-3.5 sm:p-4 rounded-xl border border-border bg-slate-50/50 grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-4 items-start">
+                        <div>
+                            <h4 class="text-xs font-bold uppercase tracking-wider text-secondary">Status Verifikasi Data Pendidikan</h4>
+                            <p class="text-[11px] text-secondary mt-1">Gelar baru tampil pada profil pegawai setelah data berstatus Terverifikasi. Status ini terpisah dari status berkas Ijazah dan Transkrip di bawah.</p>
+                        </div>
+                        <div>
+                            <x-ui.select name="verification_status" :options="$verificationOptions" :value="$education->verification_status ?? 'draft'" placeholder="-- Pilih Status --" />
+                            <p class="{{ $errorClass }}" x-show="err('verification_status')" x-cloak x-text="err('verification_status')"></p>
                         </div>
                     </div>
 
