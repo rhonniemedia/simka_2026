@@ -5,9 +5,9 @@ namespace App\Http\Controllers\Admin\Career;
 use App\Http\Controllers\Controller;
 use App\Models\AsnPositionHistory;
 use App\Models\Data;
-use App\Models\EmploymentStatus;
 use App\Models\StaffStatusHistory;
 use App\Services\PdfService;
+use App\Services\Personnel\RetirementCalculator;
 use App\Services\Personnel\RetirementList;
 use App\Services\SchoolProfile;
 use App\Services\Staff\StaffDocumentService;
@@ -42,10 +42,8 @@ class RetirementController extends Controller
     /** Urutan status saat disortir naik: yang paling mendesak lebih dulu. */
     private const STATE_RANK = [
         'reached' => 0,
-        'soon'    => 1,
-        'not_yet' => 2,
-        'unknown' => 3,
-        'retired' => 4,
+        'not_yet' => 1,
+        'retired' => 2,
     ];
 
     /*
@@ -73,7 +71,7 @@ class RetirementController extends Controller
         $rows = $sorter->sortArray($rows, [
             'name'   => fn($r) => $r['staff']->name,
             'tmt'    => fn($r) => ($r['tmt'] ?? ($r['calc']['tmt'] ?? null))?->getTimestamp(),
-            'status' => fn($r) => self::STATE_RANK[$r['calc']['state'] ?? 'unknown'] ?? 99,
+            'status' => fn($r) => self::STATE_RANK[$r['calc']['state'] ?? 'not_yet'] ?? 99,
             'id'     => fn($r) => (string) $r['staff']->id,
         ], then: $sorter->key() === 'status'
             ? ['tmt', 'name', 'id']
@@ -92,12 +90,9 @@ class RetirementController extends Controller
             'rows' => $paginator,
             'search' => $filters['search'],
             'filterRetirementStatus' => $filters['retirement_status'],
-            'filterEmploymentStatus' => $filters['employment_status'],
             'filterPositionType' => $filters['position_type'],
             'filterYear' => $filters['year'],
-            'filterGender' => $filters['gender'],
             'retirementStatusOptions' => $this->retirementStatusOptions(),
-            'employmentOptions' => $this->employmentOptions(),
             'positionTypeOptions' => $this->positionTypeOptions(),
             'yearOptions' => RetirementList::yearOptions($allRows),
         ] + $sorter->viewData());
@@ -267,19 +262,20 @@ class RetirementController extends Controller
     }
 
     /*
-|--------------------------------------------------------------------
-| Cetak PDF
-|--------------------------------------------------------------------
-*/
+    |--------------------------------------------------------------------
+    | Cetak PDF
+    |--------------------------------------------------------------------
+    */
 
     public function generatePdf(Request $request, PdfService $pdf)
     {
         // Periode: 'one_year' = akan pensiun dalam 1 tahun ke depan, selain itu = semua
         $period = $request->input('period') === 'one_year' ? 'one_year' : 'all';
 
+        $statusOptions = $this->retirementStatusOptions();
         $statusInput = $request->input('status');
         $status = is_string($statusInput)
-            && in_array($statusInput, array_column($this->retirementStatusOptions(), 'value'), true)
+            && in_array($statusInput, array_column($statusOptions, 'value'), true)
             ? $statusInput
             : '';
 
@@ -301,7 +297,12 @@ class RetirementController extends Controller
             ));
         }
 
-        $stateLabels = array_column($this->retirementStatusOptions(), 'label', 'value');
+        $filterLabels = array_column($statusOptions, 'label', 'value');
+        $stateLabels = [
+            RetirementCalculator::STATE_RETIRED => 'Sudah Pensiun',
+            RetirementCalculator::STATE_REACHED => 'Memasuki Waktu Pensiun',
+            RetirementCalculator::STATE_NOT_YET => 'Belum Pensiun',
+        ];
 
         $data = array_map(function (array $r) use ($stateLabels) {
             $staff = $r['staff'];
@@ -319,10 +320,9 @@ class RetirementController extends Controller
                 'phone'       => $this->readVault($staff, 'phone_number') ?: '-',
                 'tmt'         => $this->pdfDate($r['tmt']),
                 'limit_age'   => $calc['limit_age'] ?? null,
-                'status'      => $stateLabels[$calc['state']] ?? '-',
+                'status'      => $stateLabels[$calc['state']] ?? 'Belum Pensiun',
                 'note'        => match ($calc['state']) {
                     'reached' => ! empty($calc['limit_date']) ? 'Sejak ' . $this->pdfDate($calc['limit_date']) : null,
-                    'soon'    => '± ' . $calc['months_left'] . ' bulan lagi',
                     default   => null,
                 },
             ];
@@ -333,7 +333,7 @@ class RetirementController extends Controller
             [
                 'title'       => 'Daftar Pensiun Pegawai',
                 'periode'     => $period === 'one_year' ? '1 Tahun Sebelum Pensiun' : 'Semua',
-                'statusLabel' => $status !== '' ? ($stateLabels[$status] ?? null) : null,
+                'statusLabel' => $status !== '' ? ($filterLabels[$status] ?? null) : null,
                 'printedAt'   => $this->pdfDate(new DateTimeImmutable('today')),
                 'school'      => SchoolProfile::get()['name'],
                 'rows'        => $data,
@@ -490,10 +490,8 @@ class RetirementController extends Controller
         return [
             'search' => $get('search'),
             'retirement_status' => $get('filter_retirement_status'),
-            'employment_status' => $get('filter_employment_status'),
             'position_type' => $get('filter_position_type'),
             'year' => $get('filter_year'),
-            'gender' => $get('filter_gender'),
         ];
     }
 
@@ -521,11 +519,10 @@ class RetirementController extends Controller
     private function retirementStatusOptions(): array
     {
         return [
-            ['value' => 'reached', 'label' => 'Sudah mencapai batas'],
-            ['value' => 'soon', 'label' => 'Segera pensiun'],
-            ['value' => 'not_yet', 'label' => 'Belum pensiun'],
-            ['value' => 'retired', 'label' => 'Sudah pensiun'],
-            ['value' => 'unknown', 'label' => 'Tanggal lahir belum valid'],
+            ['value' => '', 'label' => 'Semua'],
+            ['value' => 'retired', 'label' => 'Sudah Pensiun'],
+            ['value' => 'reached', 'label' => 'Memasuki Waktu Pensiun'],
+            ['value' => 'not_yet', 'label' => 'Belum Pensiun'],
         ];
     }
 
@@ -536,15 +533,6 @@ class RetirementController extends Controller
             ['value' => 'fungsional_keterampilan', 'label' => 'Fungsional Keterampilan'],
             ['value' => 'pelaksana', 'label' => 'Pelaksana'],
         ];
-    }
-
-    private function employmentOptions(): array
-    {
-        return EmploymentStatus::whereNotIn('slug', self::EXCLUDED_EMPLOYMENT_SLUGS)
-            ->orderBy('code')
-            ->get(['id', 'name'])
-            ->map(fn($e) => ['value' => (string) $e->id, 'label' => $e->name])
-            ->all();
     }
 
     /*

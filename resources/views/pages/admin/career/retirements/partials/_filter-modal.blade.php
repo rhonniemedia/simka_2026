@@ -1,4 +1,3 @@
-{{-- File: resources/views/pages/admin/personnel/retirements/partials/_filter-modal.blade.php --}}
 <x-ui.modal show="filterModalOpen" maxWidth="lg">
 
     {{-- Header --}}
@@ -19,13 +18,6 @@
 
     {{-- Form filter --}}
     <div id="retirement-filter-form" class="flex-1 overflow-y-auto p-4 sm:p-6 space-y-5 sm:space-y-6">
-
-        @php
-        $genderOptions = [
-        ['value' => 'L', 'label' => 'Laki-laki'],
-        ['value' => 'P', 'label' => 'Perempuan'],
-        ];
-        @endphp
 
         {{-- Grup: Pensiun --}}
         <div class="space-y-3">
@@ -59,31 +51,13 @@
                 <i data-lucide="briefcase" class="size-3.5"></i>
                 Kepegawaian
             </p>
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
-                <div>
-                    <label class="block text-sm text-foreground mb-2">Status Kepegawaian</label>
-                    <x-ui.select
-                        name="filter_employment_status"
-                        :options="$employmentOptions"
-                        value="{{ $filterEmploymentStatus ?? '' }}"
-                        placeholder="Semua Status" />
-                </div>
-                <div>
-                    <label class="block text-sm text-foreground mb-2">Jenis Jabatan ASN</label>
-                    <x-ui.select
-                        name="filter_position_type"
-                        :options="$positionTypeOptions"
-                        value="{{ $filterPositionType ?? '' }}"
-                        placeholder="Semua Jenis" />
-                </div>
-                <div class="col-span-1 sm:col-span-2">
-                    <label class="block text-sm text-foreground mb-2">Jenis Kelamin</label>
-                    <x-ui.select
-                        name="filter_gender"
-                        :options="$genderOptions"
-                        value="{{ $filterGender ?? '' }}"
-                        placeholder="Semua Gender" />
-                </div>
+            <div>
+                <label class="block text-sm text-foreground mb-2">Jenis Jabatan ASN</label>
+                <x-ui.select
+                    name="filter_position_type"
+                    :options="$positionTypeOptions"
+                    value="{{ $filterPositionType ?? '' }}"
+                    placeholder="Semua Jenis" />
             </div>
         </div>
 

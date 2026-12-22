@@ -22,7 +22,7 @@ class PeriodicSalaryHistory extends Model
 
     protected $guarded = ['id'];
 
-    /** Cache hasil serviceInfo() per instance, supaya tidak dihitung 3x oleh 3 accessor. */
+    /** Cache hasil serviceInfo() per instance, supaya tidak dihitung 3x oleh accessor. */
     private ?array $serviceInfoCache = null;
 
     // Relasi ke data pegawai
@@ -77,8 +77,14 @@ class PeriodicSalaryHistory extends Model
         return Attribute::get(fn() => $this->serviceInfo()['tahun_ke']);
     }
 
+    protected function tahunKeBerikut(): Attribute
+    {
+        return Attribute::get(fn() => $this->serviceInfo()['tahun_ke_berikut']);
+    }
+
     /**
-     * Masa kerja saat TMT berkala, TMT berikutnya (+2 tahun), dan tahun ke-.
+     * Masa kerja saat TMT berkala, tahun ke- pada SK saat ini,
+     * serta TMT dan tahun ke- untuk berkala berikutnya (+2 tahun).
      * Berkala berikutnya hanya ada jika masa kerja pada berkala berikutnya
      * tidak melebihi batas golongan yang berlaku pada TMT berkala ini.
      */
@@ -91,7 +97,12 @@ class PeriodicSalaryHistory extends Model
         $startDate = $this->staff?->prior_service_period_effective_date;
 
         if (! $this->effective_date || ! $startDate) {
-            return $this->serviceInfoCache = ['masa_kerja' => '-', 'tmt_berikut' => null, 'tahun_ke' => '-'];
+            return $this->serviceInfoCache = [
+                'masa_kerja'       => '-',
+                'tmt_berikut'      => null,
+                'tahun_ke'         => '-',
+                'tahun_ke_berikut' => '-',
+            ];
         }
 
         $tmt    = Carbon::parse($this->effective_date);
@@ -99,9 +110,10 @@ class PeriodicSalaryHistory extends Model
         $years  = intdiv($months, 12);
 
         $info = [
-            'masa_kerja'  => sprintf('%02d Tahun %02d Bulan', $years, $months % 12),
-            'tmt_berikut' => null,
-            'tahun_ke'    => null,
+            'masa_kerja'       => sprintf('%02d Tahun %02d Bulan', $years, $months % 12),
+            'tmt_berikut'      => null,
+            'tahun_ke'         => $years,
+            'tahun_ke_berikut' => null,
         ];
 
         $maxYears  = $this->maxServiceYears();
@@ -109,8 +121,8 @@ class PeriodicSalaryHistory extends Model
 
         // Tanpa golongan / tanpa batas => tidak ada berkala berikutnya
         if ($maxYears !== null && $nextYears <= $maxYears) {
-            $info['tmt_berikut'] = $tmt->copy()->addYears(2)->format('Y-m-d');
-            $info['tahun_ke']    = $nextYears;
+            $info['tmt_berikut']      = $tmt->copy()->addYears(2)->format('Y-m-d');
+            $info['tahun_ke_berikut'] = $nextYears;
         }
 
         return $this->serviceInfoCache = $info;

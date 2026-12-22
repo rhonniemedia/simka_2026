@@ -9,15 +9,6 @@ use DateTimeInterface;
  *
  * Dilakukan di PHP karena tanggal lahir tersimpan terenkripsi, sehingga umur
  * tidak bisa dihitung, difilter, atau diurutkan lewat SQL.
- *
- * Bentuk satu baris:
- *   [
- *     'staff'    => model Data,
- *     'position' => model AsnPosition aktif atau null,
- *     'calc'     => hasil RetirementCalculator::calculate(),
- *     'tmt'      => TMT yang ditampilkan (untuk yang sudah pensiun: tanggal
- *                   tercatat di status_effective_date, selain itu hasil hitung),
- *   ]
  */
 final class RetirementList
 {

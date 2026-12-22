@@ -19,9 +19,9 @@ $pdfStatusOptions = collect($retirementStatusOptions ?? [])
 <div class="px-5 py-8 md:p-8"
     x-data="{
         filterModalOpen: false,
-        isFilterActive: {{ (!empty($filterRetirementStatus) || !empty($filterEmploymentStatus) || !empty($filterPositionType) || !empty($filterYear) || !empty($filterGender)) ? 'true' : 'false' }},
+        isFilterActive: {{ (!empty($filterRetirementStatus) || !empty($filterPositionType) || !empty($filterYear)) ? 'true' : 'false' }},
         checkFilterStatus() {
-            const names = ['filter_retirement_status', 'filter_employment_status', 'filter_position_type', 'filter_year', 'filter_gender'];
+            const names = ['filter_retirement_status', 'filter_position_type', 'filter_year'];
             this.isFilterActive = names.some(n => (document.querySelector(`[name=${n}]`)?.value || '') !== '');
         }
     }"
@@ -189,12 +189,9 @@ $pdfStatusOptions = collect($retirementStatusOptions ?? [])
 
     @include('pages.admin.career.retirements.partials._filter-modal', [
     'filterRetirementStatus' => $filterRetirementStatus ?? '',
-    'filterEmploymentStatus' => $filterEmploymentStatus ?? '',
     'filterPositionType' => $filterPositionType ?? '',
     'filterYear' => $filterYear ?? '',
-    'filterGender' => $filterGender ?? '',
     'retirementStatusOptions' => $retirementStatusOptions ?? [],
-    'employmentOptions' => $employmentOptions ?? [],
     'positionTypeOptions' => $positionTypeOptions ?? [],
     'yearOptions' => $yearOptions ?? [],
     ])

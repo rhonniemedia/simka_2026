@@ -88,7 +88,7 @@
                     <td class="px-5 py-4 min-w-[160px]">
                         <div class="text-sm font-medium text-foreground whitespace-nowrap">{{ $tmtBerikut }}</div>
                         <div class="text-xs text-secondary whitespace-nowrap mt-1">
-                            Tahun ke. <span class="font-semibold">{{ $r->tahun_ke ?? '-' }}</span>
+                            Tahun ke. <span class="font-semibold">{{ $r->tahun_ke_berikut ?? '-' }}</span>
                         </div>
                     </td>
 
@@ -200,7 +200,7 @@
                     </p>
                     <div class="text-right min-w-0 flex-1">
                         <p class="font-medium text-foreground truncate">{{ $tmtBerikut }}</p>
-                        <p class="text-secondary truncate mt-0.5">Tahun ke. <span class="font-medium">{{ $r->tahun_ke ?? '-' }}</span></p>
+                        <p class="text-secondary truncate mt-0.5">Tahun ke. <span class="font-medium">{{ $r->tahun_ke_berikut ?? '-' }}</span></p>
                     </div>
                 </div>
             </div>

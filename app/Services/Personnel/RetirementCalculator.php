@@ -12,22 +12,17 @@ use DateTimeInterface;
  *  - Batas tercapai bila umur >= batas usia jabatan (58 / 60 tahun) pada hari ini.
  *  - TMT pensiun = tanggal 1 pada bulan setelah bulan ulang tahun ke-58/60.
  *
- * Tanggal lahir yang tidak valid diperlakukan sebagai "tidak diketahui"
- * (tidak ditebak).
+ * Tanggal lahir yang tidak valid diperlakukan sebagai "belum pensiun"
+ * (can_process tetap false, tanggal lahir tidak ditebak).
  */
 final class RetirementCalculator
 {
     /** Batas usia bawaan bila jabatan ASN pegawai belum ada / belum punya batas usia. */
     public const DEFAULT_AGE = 58;
 
-    /** Pegawai dianggap "segera pensiun" bila batas usia tercapai dalam rentang ini. */
-    public const SOON_MONTHS = 12;
-
     public const STATE_RETIRED = 'retired';
     public const STATE_REACHED = 'reached';
-    public const STATE_SOON = 'soon';
     public const STATE_NOT_YET = 'not_yet';
-    public const STATE_UNKNOWN = 'unknown';
 
     /**
      * Ubah nilai menjadi tanggal (jam 00:00). Format yang dikenali: Y-m-d
@@ -111,7 +106,7 @@ final class RetirementCalculator
             'limit_date' => null,
             'tmt' => null,
             'months_left' => null,
-            'state' => $retired ? self::STATE_RETIRED : self::STATE_UNKNOWN,
+            'state' => $retired ? self::STATE_RETIRED : self::STATE_NOT_YET,
             'can_process' => false,
         ];
 
@@ -139,9 +134,7 @@ final class RetirementCalculator
 
         $diff = $today->diff($limitDate);
         $result['months_left'] = $diff->y * 12 + $diff->m + ($diff->d > 0 ? 1 : 0);
-
-        $soonEdge = $today->modify('+' . self::SOON_MONTHS . ' months');
-        $result['state'] = $limitDate <= $soonEdge ? self::STATE_SOON : self::STATE_NOT_YET;
+        $result['state'] = self::STATE_NOT_YET;
 
         return $result;
     }

@@ -3,26 +3,37 @@
 namespace App\Http\Controllers\Admin\Career;
 
 use App\Http\Controllers\Controller;
+use App\Models\AsnPositionHistory;
 use App\Models\Data;
 use App\Models\PeriodicSalaryHistory;
 use App\Services\PdfService;
+use App\Services\Personnel\RetirementCalculator;
 use App\Services\SchoolProfile;
 use App\Services\Staff\StaffDocumentService;
 use App\Support\TableSort;
 use Carbon\Carbon;
+use DateTimeImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
+use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\ViewErrorBag;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
+use Throwable;
 
 class SalariesHistoryController extends Controller
 {
     /** Kode kategori dokumen untuk SK berkala (tabel staff_document_categories). */
     private const SK_CATEGORY = 'sk_berkala';
+
+    /** Status kepegawaian (slug) yang ditampilkan di daftar gaji berkala. */
+    private const INCLUDED_EMPLOYMENT_SLUGS = ['pns'];
+
+    private const PER_PAGE = 10;
 
     public function index(Request $request)
     {
@@ -39,71 +50,81 @@ class SalariesHistoryController extends Controller
         $filterStatus = in_array($filterStatus, ['verified', 'draft', 'rejected'], true) ? $filterStatus : '';
         $filterYear   = ctype_digit($filterYear) ? $filterYear : '';
 
-        $model = new PeriodicSalaryHistory;
-        $table = $model->getTable();
-
         $sorter = TableSort::make($request, [
-            'name'           => ['relation' => 'staff', 'column' => 'name'],
-            'effective_date' => 'effective_date',
-            'next_date'      => function (Builder $q, string $dir) use ($model) {
-                [$start, $limit, $effective] = $this->periodicLimitSql($q);
-
-                // Tanpa berkala berikutnya: tanpa tanggal mulai, tanpa golongan/batas, atau masa kerja + 2 tahun > batas
-                $q->orderByRaw(
-                    "case when {$start} is null or {$limit} is null"
-                        . " or timestampdiff(month, {$start}, {$effective}) >= ({$limit} - 1) * 12"
-                        . " then 1 else 0 end"
-                );
-
-                $q->orderBy($model->qualifyColumn('effective_date'), $dir);
-            },
+            'name'           => null,
+            'effective_date' => null,
+            'next_date'      => null,
         ], default: 'name', defaultDirection: 'asc');
 
-        $statusColumn = $model->qualifyColumn('verification_status');
-        $effectiveCol = $model->qualifyColumn('effective_date');
+        $allItems = $this->buildPeriodicRows();
 
-        $latestId = DB::table("{$table} as latest")
-            ->select('latest.id')
-            ->whereColumn('latest.staff_id', "{$table}.staff_id")
-            ->orderByDesc('latest.effective_date')
-            ->orderByDesc('latest.id')
-            ->limit(1);
+        $filteredItems = $allItems->filter(function (PeriodicSalaryHistory $h) use ($search, $filterStatus, $filterYear) {
+            if ($search !== '' && mb_stripos((string) ($h->staff?->name ?? ''), $search) === false) {
+                return false;
+            }
 
-        $query = PeriodicSalaryHistory::with(['staff.vault', 'staff.gradeHistories.grade.group', 'documents.category'])
-            ->whereHas('staff', fn($s) => $s->completed()->active())
-            ->where($model->qualifyColumn('id'), '=', $latestId)
-            ->tap(fn($q) => $this->withinServiceLimit($q))
-            ->when($search !== '', fn($q) => $q->whereHas(
-                'staff',
-                fn($s) => $s->where('name', 'like', "%{$search}%")
-            ))
-            ->when($filterStatus === 'draft', fn($q) => $q->where(
-                fn($w) => $w->whereNull($statusColumn)->orWhereNotIn($statusColumn, ['verified', 'rejected'])
-            ))
-            ->when(in_array($filterStatus, ['verified', 'rejected'], true), fn($q) => $q->where($statusColumn, $filterStatus))
-            ->when($filterYear !== '', function ($q) use ($effectiveCol, $filterYear) {
-                $effective = $q->getQuery()->getGrammar()->wrap($effectiveCol);
+            if ($filterStatus === 'draft') {
+                if (in_array($h->verification_status, ['verified', 'rejected'], true)) {
+                    return false;
+                }
+            } elseif (in_array($filterStatus, ['verified', 'rejected'], true)) {
+                if ($h->verification_status !== $filterStatus) {
+                    return false;
+                }
+            }
 
-                $q->whereRaw("year(date_add({$effective}, interval 2 year)) = ?", [$filterYear]);
-            });
+            if ($filterYear !== '') {
+                $nextYear = $h->effective_date
+                    ? (string) Carbon::parse($h->effective_date)->addYears(2)->year
+                    : null;
 
-        $sorter->apply($query, then: $sorter->key() === 'name'
-            ? ['staff_id', ['effective_date', 'desc']]
-            : []);
+                if ($nextYear !== $filterYear) {
+                    return false;
+                }
+            }
 
-        $histories = $query->paginate(10)->withQueryString();
+            return true;
+        })->values();
+
+        $dir = $sorter->direction() === 'desc' ? -1 : 1;
+        $sortKey = $sorter->key();
+
+        $sortedItems = $filteredItems->sort(function (PeriodicSalaryHistory $a, PeriodicSalaryHistory $b) use ($sortKey, $dir) {
+            if ($sortKey === 'effective_date') {
+                $valA = $a->effective_date;
+                $valB = $b->effective_date;
+                if ($valA === $valB) {
+                    return strcmp(mb_strtolower((string) $a->staff?->name), mb_strtolower((string) $b->staff?->name));
+                }
+                if ($valA === null) return 1;
+                if ($valB === null) return -1;
+                return ($valA <=> $valB) * $dir;
+            }
+
+            if ($sortKey === 'next_date') {
+                $valA = $a->tmt_berikut;
+                $valB = $b->tmt_berikut;
+                if ($valA === $valB) {
+                    return strcmp(mb_strtolower((string) $a->staff?->name), mb_strtolower((string) $b->staff?->name));
+                }
+                if ($valA === null) return 1;
+                if ($valB === null) return -1;
+                return ($valA <=> $valB) * $dir;
+            }
+
+            return strcmp(mb_strtolower((string) $a->staff?->name), mb_strtolower((string) $b->staff?->name)) * $dir;
+        })->values();
+
+        $histories = $this->paginateCollection($sortedItems, $request);
 
         $filterVerificationStatus = $filterStatus;
 
-        $yearOptions = PeriodicSalaryHistory::query()
-            ->whereHas('staff', fn($s) => $s->completed()->active())
-            ->where($model->qualifyColumn('id'), '=', $latestId)
-            ->tap(fn($q) => $this->withinServiceLimit($q))
-            ->selectRaw('year(date_add(' . $effectiveCol . ', interval 2 year)) as y')
-            ->whereNotNull($effectiveCol)
-            ->distinct()
-            ->orderByDesc('y')
-            ->pluck('y');
+        $yearOptions = $allItems
+            ->map(fn($h) => $h->effective_date ? Carbon::parse($h->effective_date)->addYears(2)->year : null)
+            ->filter()
+            ->unique()
+            ->sortDesc()
+            ->values();
 
         if ($request->header('HX-Request')) {
             return view('pages.admin.career.salaries.partials._table', compact('histories') + $sorter->viewData());
@@ -122,7 +143,7 @@ class SalariesHistoryController extends Controller
         $histories = PeriodicSalaryHistory::with('documents.category')
             ->where('staff_id', $id)
             ->latest('effective_date')
-            ->paginate(10);
+            ->paginate(self::PER_PAGE);
 
         $histories->getCollection()->each->setRelation('staff', $staff);
 
@@ -261,21 +282,17 @@ class SalariesHistoryController extends Controller
     {
         $year = $request->input('year');
         $year = is_string($year) && preg_match('/^\d{4}$/', $year) ? $year : null;
-        $table = (new PeriodicSalaryHistory)->getTable();
 
-        $latestId = DB::table("{$table} as latest")
-            ->select('latest.id')
-            ->whereColumn('latest.staff_id', "{$table}.staff_id")
-            ->when($year, fn($q) => $q->whereRaw('year(date_add(latest.effective_date, interval 2 year)) = ?', [$year]))
-            ->orderByDesc('latest.effective_date')
-            ->limit(1);
+        $items = $this->buildPeriodicRows();
 
-        $query = PeriodicSalaryHistory::with(['staff.vault', 'staff.gradeHistories.grade.group'])
-            ->whereHas('staff', fn($s) => $s->completed()->active())
-            ->where("{$table}.id", '=', $latestId)
-            ->tap(fn($q) => $this->withinServiceLimit($q));
+        if ($year !== null) {
+            $items = $items->filter(function (PeriodicSalaryHistory $h) use ($year) {
+                return $h->effective_date
+                    && (string) Carbon::parse($h->effective_date)->addYears(2)->year === $year;
+            })->values();
+        }
 
-        $rows = $query->get()->map(function ($h) {
+        $rows = $items->map(function (PeriodicSalaryHistory $h) {
             return [
                 'name'        => $h->staff?->name ?? '-',
                 'nip'         => $h->staff?->vault?->nip ?: '-',
@@ -283,7 +300,7 @@ class SalariesHistoryController extends Controller
                 'masa_kerja'  => $h->masa_kerja,
                 'tmt_berikut' => $this->indonesianDate($h->tmt_berikut),
                 'raw_next'    => $h->tmt_berikut,
-                'tahun_ke'    => $h->tahun_ke ?? '-',
+                'tahun_ke'    => $h->tahun_ke_berikut ?? '-',
             ];
         });
 
@@ -308,50 +325,130 @@ class SalariesHistoryController extends Controller
     }
 
     /**
-     * Potongan SQL untuk perhitungan batas masa kerja berkala:
-     * [tanggal mulai kerja pegawai, batas masa kerja golongan pada TMT berkala, TMT berkala].
-     * Batas diambil dari riwayat pangkat terbaru dengan TMT <= TMT berkala.
-     *
-     * @return array{0: string, 1: string, 2: string}
+     * Ambil seluruh PNS aktif yang lengkap (baik yang sudah punya berkala maupun belum),
+     * tempelkan riwayat berkala terbaru (atau instance kosong jika belum ada),
+     * lalu saring yang melewati batas masa kerja golongan dan yang sudah mencapai batas usia pensiun.
      */
-    private function periodicLimitSql(Builder $q): array
+    private function buildPeriodicRows(): Collection
     {
-        $g     = $q->getQuery()->getGrammar();
-        $model = new PeriodicSalaryHistory;
-        $staff = new Data;
+        $staffList = Data::completed()
+            ->active()
+            ->whereHas('employmentStatus', fn($q) => $q->whereIn('slug', self::INCLUDED_EMPLOYMENT_SLUGS))
+            ->with([
+                'vault',
+                'gradeHistories.grade.group',
+                'periodicSalaries' => fn($q) => $q->with('documents.category')->orderByDesc('effective_date')->orderByDesc('id'),
+            ])
+            ->get();
 
-        $effective = $g->wrap($model->qualifyColumn('effective_date'));
-        $staffFk   = $g->wrap($model->qualifyColumn('staff_id'));
+        if ($staffList->isEmpty()) {
+            return collect();
+        }
 
-        $start = '(select ' . $g->wrap($staff->qualifyColumn('prior_service_period_effective_date'))
-            . ' from ' . $g->wrapTable($staff->getTable())
-            . ' where ' . $g->wrap($staff->getQualifiedKeyName()) . ' = ' . $staffFk
-            . ' limit 1)';
+        $rows = $staffList->map(function (Data $staff) {
+            /** @var PeriodicSalaryHistory|null $latest */
+            $latest = $staff->periodicSalaries->first();
 
-        $limit = '(select gg.max_periodic_service_years'
-            . ' from staff_grade_histories gh'
-            . ' join staff_grades g on g.id = gh.grade_id'
-            . ' join staff_grade_groups gg on gg.id = g.grade_group_id'
-            . ' where gh.staff_id = ' . $staffFk
-            . ' and gh.effective_date <= ' . $effective
-            . ' order by gh.effective_date desc, gh.created_at desc limit 1)';
+            if ($latest !== null) {
+                $latest->setRelation('staff', $staff);
 
-        return [$start, $limit, $effective];
+                return $latest;
+            }
+
+            $placeholder = new PeriodicSalaryHistory([
+                'staff_id' => $staff->id,
+            ]);
+            $placeholder->setRelation('staff', $staff);
+            $placeholder->setRelation('documents', collect());
+
+            return $placeholder;
+        });
+
+        // Saring yang sudah melewati batas masa kerja berkala golongannya
+        $rows = $rows->filter(function (PeriodicSalaryHistory $h) {
+            if (! $h->effective_date || ! $h->staff?->prior_service_period_effective_date) {
+                return true;
+            }
+
+            $limit = $h->staff->maxPeriodicServiceYearsAt($h->effective_date);
+            if ($limit === null) {
+                return true;
+            }
+
+            $months = Carbon::parse($h->staff->prior_service_period_effective_date)
+                ->diffInMonths(Carbon::parse($h->effective_date), false);
+
+            return $months < ($limit - 1) * 12;
+        })->values();
+
+        return $this->excludeRetiredAtNextPeriodic($rows);
     }
 
     /**
-     * Sembunyikan pegawai yang sudah melampaui batas masa kerja berkala golongannya
-     * (masa kerja + 2 tahun > batas). Pegawai yang belum punya riwayat pangkat / batas
-     * atau tanggal mulai kerja tetap tampil, karena belum bisa dipastikan melampaui batas.
+     * Sembunyikan pegawai yang pada TMT berkala berikutnya (atau hari ini jika belum punya berkala)
+     * sudah mencapai batas usia pensiun (58 / 60 tahun sesuai jabatan ASN aktif).
+     * Pegawai yang tanggal lahirnya kosong / tidak valid tetap ditampilkan.
      */
-    private function withinServiceLimit(Builder $q): Builder
+    private function excludeRetiredAtNextPeriodic(Collection $histories): Collection
     {
-        [$start, $limit, $effective] = $this->periodicLimitSql($q);
+        if ($histories->isEmpty()) {
+            return $histories;
+        }
 
-        return $q->whereRaw(
-            "not ({$start} is not null and {$limit} is not null"
-                . " and timestampdiff(month, {$start}, {$effective}) >= ({$limit} - 1) * 12)"
-        );
+        $staffIds = $histories->pluck('staff_id')->filter()->unique()->values();
+
+        $activePositions = AsnPositionHistory::with('asnPosition')
+            ->whereIn('staff_id', $staffIds)
+            ->where('is_active', true)
+            ->orderByDesc('effective_date')
+            ->get()
+            ->unique('staff_id')
+            ->keyBy('staff_id');
+
+        return $histories->filter(function (PeriodicSalaryHistory $history) use ($activePositions) {
+            $nextDateRaw = $history->tmt_berikut;
+
+            if (! $nextDateRaw && $history->effective_date) {
+                $nextDateRaw = Carbon::parse($history->effective_date)->addYears(2)->format('Y-m-d');
+            }
+
+            $referenceDate = $nextDateRaw ? new DateTimeImmutable($nextDateRaw) : new DateTimeImmutable('today');
+
+            $staff    = $history->staff;
+            $position = $staff ? $activePositions->get($staff->id)?->asnPosition : null;
+            $limitAge = ($position !== null && ($position->retirement_age ?? null) !== null)
+                ? (int) $position->retirement_age
+                : null;
+
+            $dob  = $staff ? $this->readDob($staff) : null;
+            $calc = RetirementCalculator::calculate($dob, $limitAge, $referenceDate);
+
+            return $calc['state'] !== RetirementCalculator::STATE_REACHED;
+        })->values();
+    }
+
+    private function readDob(Data $staff): ?string
+    {
+        try {
+            return $staff->vault?->dob;
+        } catch (Throwable) {
+            return null;
+        }
+    }
+
+    private function paginateCollection(Collection $items, Request $request): LengthAwarePaginator
+    {
+        $total    = $items->count();
+        $lastPage = max(1, (int) ceil($total / self::PER_PAGE));
+        $page     = min(max(1, LengthAwarePaginator::resolveCurrentPage()), $lastPage);
+
+        return (new LengthAwarePaginator(
+            $items->slice(($page - 1) * self::PER_PAGE, self::PER_PAGE)->values(),
+            $total,
+            self::PER_PAGE,
+            $page,
+            ['path' => $request->url()]
+        ))->withQueryString();
     }
 
     private function indonesianDate($value): string
