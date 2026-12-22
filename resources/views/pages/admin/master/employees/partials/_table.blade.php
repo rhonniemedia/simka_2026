@@ -1,6 +1,6 @@
 {{-- File: resources/views/pages/admin/staff/data/partials/_table.blade.php --}}
 <div id="staff-container"
-    hx-get="{{ request()->fullUrl() }}"
+    hx-get="{{ $staff->url($staff->currentPage()) }}"
     hx-trigger="refreshStaffData from:body"
     hx-swap="outerHTML"
     data-no-loader>

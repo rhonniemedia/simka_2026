@@ -120,7 +120,17 @@ class DataController extends Controller
         }
 
         // 5. Paginasi (berdasarkan abjad)
-        $staff = $query->orderBy('name', 'asc')->paginate(10)->withQueryString();
+        // Link paginasi selalu mengarah ke halaman daftar (bukan ke URL simpan/hapus)
+        $staff = $query->orderBy('name', 'asc')
+            ->paginate(10)
+            ->withPath(route('admin.personnel.data.index'))
+            ->appends($request->only([
+                'search',
+                'filter_employment_status',
+                'filter_personnel',
+                'filter_position',
+                'filter_gender',
+            ]));
 
         // 6. Opsi untuk select filter
         $employmentOptions = DB::table('staff_employment_statuses')->orderBy('code')->pluck('name', 'id');
@@ -770,6 +780,19 @@ class DataController extends Controller
 
     private function tableWithStatsOob(Request $request): string
     {
+        // Request simpan/hapus tidak membawa pencarian, filter, dan halaman.
+        // Ambil dari URL halaman yang sedang dibuka (dikirim oleh HTMX).
+        parse_str((string) parse_url((string) $request->header('HX-Current-URL'), PHP_URL_QUERY), $current);
+
+        $request->merge(array_intersect_key($current, array_flip([
+            'search',
+            'filter_employment_status',
+            'filter_personnel',
+            'filter_position',
+            'filter_gender',
+            'page',
+        ])));
+
         $table = $this->index($request)->render();
         $statsOob = view('pages.admin.master.employees.partials._stats-cards', array_merge(
             $this->getStats(),
