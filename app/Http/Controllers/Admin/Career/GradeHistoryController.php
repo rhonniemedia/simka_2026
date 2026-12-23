@@ -8,8 +8,11 @@ use App\Models\Grade;
 use App\Models\GradeHistory;
 use App\Services\Staff\StaffDocumentService;
 use App\Support\TableSort;
+use Carbon\Carbon;
 use Illuminate\Http\Request;
+use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\ViewErrorBag;
@@ -21,48 +24,83 @@ class GradeHistoryController extends Controller
     /** Kode kategori dokumen untuk SK pangkat (tabel staff_document_categories). */
     private const SK_CATEGORY = 'sk_pangkat';
 
+    /** Status kepegawaian (slug) yang ditampilkan di daftar kepangkatan. */
+    private const INCLUDED_EMPLOYMENT_SLUGS = ['pns'];
+
+    private const PER_PAGE = 10;
+
     public function index(Request $request)
     {
-        $search        = $request->search;
+        $search        = is_string($request->search) ? trim($request->search) : '';
         $filterGradeId = $request->filter_grade_id;
         $filterYear    = $request->filter_year;
 
         $sorter = TableSort::make($request, [
-            'name'           => ['relation' => 'staff', 'column' => 'name'],
-            'grade'          => ['relation' => 'grade', 'column' => 'grade_code'],
-            'effective_date' => 'effective_date',
+            'name'           => null,
+            'grade'          => null,
+            'effective_date' => null,
         ], default: 'name', defaultDirection: 'asc');
 
-        $model = new GradeHistory;
-        $table = $model->getTable();
+        $allItems = $this->buildGradeRows();
 
-        $latestId = DB::table("{$table} as latest")
-            ->select('latest.id')
-            ->whereColumn('latest.staff_id', "{$table}.staff_id")
-            ->orderByDesc('latest.effective_date')
-            ->orderByDesc('latest.id')
-            ->limit(1);
+        $filteredItems = $allItems->filter(function (GradeHistory $h) use ($search, $filterGradeId, $filterYear) {
+            if ($search !== '') {
+                $nameMatch = mb_stripos((string) ($h->staff?->name ?? ''), $search) !== false;
+                $gradeNameMatch = mb_stripos((string) ($h->grade?->grade_name ?? ''), $search) !== false;
+                $gradeCodeMatch = mb_stripos((string) ($h->grade?->grade_code ?? ''), $search) !== false;
 
-        $query = GradeHistory::with(['staff.vault', 'grade', 'documents.category'])
-            ->whereHas('staff', fn($s) => $s->completed()->active())
-            ->where($model->qualifyColumn('id'), '=', $latestId)
-            ->when($search, function ($q) use ($search) {
-                $q->where(function ($w) use ($search) {
-                    $w->whereHas('staff', fn($s) => $s->where('name', 'like', "%{$search}%"))
-                        ->orWhereHas('grade', function ($g) use ($search) {
-                            $g->where('grade_name', 'like', "%{$search}%")
-                                ->orWhere('grade_code', 'like', "%{$search}%");
-                        });
-                });
-            })
-            ->when($filterGradeId, fn($q) => $q->where($model->qualifyColumn('grade_id'), $filterGradeId))
-            ->when($filterYear, fn($q) => $q->whereYear($model->qualifyColumn('effective_date'), $filterYear));
+                if (! $nameMatch && ! $gradeNameMatch && ! $gradeCodeMatch) {
+                    return false;
+                }
+            }
 
-        $sorter->apply($query, then: $sorter->key() === 'name'
-            ? ['staff_id', ['effective_date', 'desc']]
-            : [['effective_date', 'desc']]);
+            if ($filterGradeId && (string) $h->grade_id !== (string) $filterGradeId) {
+                return false;
+            }
 
-        $histories = $query->paginate(10)->withQueryString();
+            if ($filterYear) {
+                $itemYear = $h->effective_date
+                    ? (string) Carbon::parse($h->effective_date)->year
+                    : null;
+
+                if ($itemYear !== (string) $filterYear) {
+                    return false;
+                }
+            }
+
+            return true;
+        })->values();
+
+        $dir = $sorter->direction() === 'desc' ? -1 : 1;
+        $sortKey = $sorter->key();
+
+        $sortedItems = $filteredItems->sort(function (GradeHistory $a, GradeHistory $b) use ($sortKey, $dir) {
+            if ($sortKey === 'grade') {
+                $valA = $a->grade?->grade_code;
+                $valB = $b->grade?->grade_code;
+                if ($valA === $valB) {
+                    return strcmp(mb_strtolower((string) $a->staff?->name), mb_strtolower((string) $b->staff?->name));
+                }
+                if ($valA === null) return 1;
+                if ($valB === null) return -1;
+                return strcmp((string) $valA, (string) $valB) * $dir;
+            }
+
+            if ($sortKey === 'effective_date') {
+                $valA = $a->effective_date;
+                $valB = $b->effective_date;
+                if ($valA === $valB) {
+                    return strcmp(mb_strtolower((string) $a->staff?->name), mb_strtolower((string) $b->staff?->name));
+                }
+                if ($valA === null) return 1;
+                if ($valB === null) return -1;
+                return ($valA <=> $valB) * $dir;
+            }
+
+            return strcmp(mb_strtolower((string) $a->staff?->name), mb_strtolower((string) $b->staff?->name)) * $dir;
+        })->values();
+
+        $histories = $this->paginateCollection($sortedItems, $request);
 
         $grades = Grade::orderBy('grade_code')->get();
 
@@ -89,7 +127,7 @@ class GradeHistoryController extends Controller
         $histories = GradeHistory::with(['grade', 'documents.category'])
             ->where('staff_id', $id)
             ->orderBy('effective_date', 'desc')
-            ->paginate(10);
+            ->paginate(self::PER_PAGE);
 
         if ($request->header('HX-Request')) {
             return view('pages.admin.career.grades.show.partials._table', compact('staff', 'histories'));
@@ -236,6 +274,63 @@ class GradeHistoryController extends Controller
         }
 
         return redirect()->route('admin.personnel.promotions.show', $staff_id);
+    }
+
+    /**
+     * Ambil seluruh PNS aktif yang lengkap (baik yang sudah punya riwayat kepangkatan maupun belum),
+     * lalu tempelkan riwayat pangkat terbaru (atau instance kosong jika belum ada).
+     */
+    private function buildGradeRows(): Collection
+    {
+        $staffList = Data::completed()
+            ->active()
+            ->whereHas('employmentStatus', fn($q) => $q->whereIn('slug', self::INCLUDED_EMPLOYMENT_SLUGS))
+            ->with([
+                'vault',
+                'gradeHistories' => fn($q) => $q->with(['grade', 'documents.category'])
+                    ->orderByDesc('effective_date')
+                    ->orderByDesc('id'),
+            ])
+            ->get();
+
+        if ($staffList->isEmpty()) {
+            return collect();
+        }
+
+        return $staffList->map(function (Data $staff) {
+            /** @var GradeHistory|null $latest */
+            $latest = $staff->gradeHistories->first();
+
+            if ($latest !== null) {
+                $latest->setRelation('staff', $staff);
+
+                return $latest;
+            }
+
+            $placeholder = new GradeHistory([
+                'staff_id' => $staff->id,
+            ]);
+            $placeholder->setRelation('staff', $staff);
+            $placeholder->setRelation('grade', null);
+            $placeholder->setRelation('documents', collect());
+
+            return $placeholder;
+        })->values();
+    }
+
+    private function paginateCollection(Collection $items, Request $request): LengthAwarePaginator
+    {
+        $total    = $items->count();
+        $lastPage = max(1, (int) ceil($total / self::PER_PAGE));
+        $page     = min(max(1, LengthAwarePaginator::resolveCurrentPage()), $lastPage);
+
+        return (new LengthAwarePaginator(
+            $items->slice(($page - 1) * self::PER_PAGE, self::PER_PAGE)->values(),
+            $total,
+            self::PER_PAGE,
+            $page,
+            ['path' => $request->url()]
+        ))->withQueryString();
     }
 
     private function validated(Request $request, Data $staff, ?string $ignoreId = null): array

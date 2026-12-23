@@ -61,7 +61,7 @@
                         x-model="searchQuery"
                         placeholder="Cari pegawai..."
                         autocomplete="off"
-                        hx-get="{{ route('admin.personnel.data.index') }}"
+                        hx-get="{{ route('admin.personnel.education.index') }}"
                         hx-trigger="keyup changed delay:400ms, search"
                         hx-target="#staff-container"
                         hx-select="#staff-container"

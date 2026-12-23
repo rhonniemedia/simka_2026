@@ -1,4 +1,3 @@
-{{-- File: resources/views/pages/admin/personnel/promotions/partials/_table.blade.php --}}
 <div id="promotions-container"
     hx-get="{{ request()->fullUrl() }}"
     hx-trigger="refreshPromotions from:body"
@@ -41,6 +40,11 @@
                 $nik = $staff?->vault?->nik ?? '-';
                 $sk = $r->documents->first(fn ($d) => $d->category?->code === 'sk_pangkat');
 
+                // Label pangkat/golongan agar tidak tampil "- (-)" saat belum ada riwayat
+                $gradeLabel = $r->grade
+                ? "{$r->grade->grade_name} ({$r->grade->grade_code})"
+                : '-';
+
                 // Format tanggal dan kalkulasi Usia Pangkat
                 $tmtObj = $r->effective_date ? \Carbon\Carbon::parse($r->effective_date) : null;
                 $tmt = $tmtObj ? $tmtObj->translatedFormat('d F Y') : '-';
@@ -50,9 +54,10 @@
                 $diff = $tmtObj->diff(\Carbon\Carbon::now());
                 $usiaPangkat = $diff->y . ' Tahun ' . $diff->m . ' Bulan';
                 }
+                $rowKey = $r->id ?? $staff?->id;
                 @endphp
 
-                <tr id="row-promotion-{{ $r->id }}" class="group transition-colors hover:bg-muted/40">
+                <tr id="row-promotion-{{ $rowKey }}" class="group transition-colors hover:bg-muted/40">
                     <td class="px-5 py-4 min-w-[240px]">
                         <a href="{{ route('admin.personnel.promotions.show', $staff->id) }}" class="flex items-center gap-3 cursor-pointer group">
                             <div class="shrink-0">
@@ -72,7 +77,7 @@
 
                     <td class="px-5 py-4 min-w-[160px]">
                         <div class="text-sm font-medium text-foreground whitespace-nowrap">
-                            {{ $r->grade?->grade_name ?? '-' }} ({{ $r->grade?->grade_code ?? '-' }})
+                            {{ $gradeLabel }}
                         </div>
                         <div class="text-xs text-secondary whitespace-nowrap mt-1">
                             TMT. {{ $tmt }}
@@ -127,6 +132,10 @@
         $nik = $staff?->vault?->nik ?? '-';
         $sk = $r->documents->first(fn ($d) => $d->category?->code === 'sk_pangkat');
 
+        $gradeLabel = $r->grade
+        ? "{$r->grade->grade_name} ({$r->grade->grade_code})"
+        : '-';
+
         $tmtObj = $r->effective_date ? \Carbon\Carbon::parse($r->effective_date) : null;
         $tmt = $tmtObj ? $tmtObj->translatedFormat('d F Y') : '-';
 
@@ -135,9 +144,10 @@
         $diff = $tmtObj->diff(\Carbon\Carbon::now());
         $usiaPangkat = $diff->y . ' Tahun ' . $diff->m . ' Bulan';
         }
+        $cardKey = $r->id ?? $staff?->id;
         @endphp
 
-        <div id="card-promotion-{{ $r->id }}" class="px-5 py-4 active:bg-muted/40 transition-colors">
+        <div id="card-promotion-{{ $cardKey }}" class="px-5 py-4 active:bg-muted/40 transition-colors">
 
             {{-- Header Card --}}
             <div class="flex items-center justify-between gap-3">
@@ -167,7 +177,7 @@
                         Kepangkatan
                     </p>
                     <div class="text-right min-w-0 flex-1">
-                        <p class="font-medium text-foreground truncate">{{ $r->grade?->grade_name ?? '-' }} ({{ $r->grade?->grade_code ?? '-' }})</p>
+                        <p class="font-medium text-foreground truncate">{{ $gradeLabel }}</p>
                         <p class="text-secondary truncate mt-0.5">TMT. {{ $tmt }}</p>
                     </div>
                 </div>
