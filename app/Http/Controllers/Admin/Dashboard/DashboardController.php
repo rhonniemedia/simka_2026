@@ -19,9 +19,6 @@ use Throwable;
 
 class DashboardController extends Controller
 {
-    /** Status kepegawaian (slug) yang dihitung: PNS, PPPK, dan PPPK Paruh Waktu. Samakan dengan modul Mutasi & Pensiun. */
-    private const INCLUDED_EMPLOYMENT_SLUGS = ['pns', 'pppk', 'pppkpw'];
-
     /** Jumlah baris pada tiap daftar tunggu di dashboard. */
     private const WAITLIST_LIMIT = 5;
 
@@ -95,7 +92,7 @@ class DashboardController extends Controller
     {
         $staffList = Data::completed()
             ->whereIn('staff_data.status', ['active', 'retired'])
-            ->whereHas('employmentStatus', fn($q) => $q->whereIn('slug', self::INCLUDED_EMPLOYMENT_SLUGS))
+            ->whereHas('employmentStatus', fn($q) => $q->where('is_asn', true))
             ->with(['vault', 'employmentStatus'])
             ->get();
 
@@ -172,7 +169,7 @@ class DashboardController extends Controller
         $staffList = Data::completed()
             ->where('staff_data.status', 'active')
             ->whereIn('staff_data.id', $lastTmtByStaff->keys()->all())
-            ->whereHas('employmentStatus', fn($q) => $q->whereIn('slug', self::INCLUDED_EMPLOYMENT_SLUGS))
+            ->whereHas('employmentStatus', fn($q) => $q->where('has_salary_history', true))
             ->with(['vault', 'gradeHistories.grade.group'])
             ->get();
 

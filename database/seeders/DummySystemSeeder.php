@@ -61,7 +61,12 @@ class DummySystemSeeder extends Seeder
             'name' => 'Pegawai Negeri Sipil',
             'alias' => 'PNS',
             'code' => 'PNS-01',
-            'slug' => Str::slug('Pegawai Negeri Sipil')
+            'slug' => 'pns',
+            'is_asn' => true,
+            'has_grade_history' => true,
+            'has_salary_history' => true,
+            'has_prior_service' => true,
+            'is_system' => true,
         ]);
 
         DB::table('staff_personnel_types')->insert([
@@ -69,7 +74,7 @@ class DummySystemSeeder extends Seeder
             'code' => 'TENDIK-01',
             'name' => 'Tenaga Pendidik',
             'alias' => 'Tendik',
-            'slug' => Str::slug('Tenaga Pendidik')
+            'slug' => Str::slug('Tenaga Pendidik'),
         ]);
 
         DB::table('staff_positions')->insert([
@@ -77,7 +82,6 @@ class DummySystemSeeder extends Seeder
             'code' => 'GURU-AHLI-01',
             'name' => 'Guru Ahli Pertama',
         ]);
-
 
         // 3. GENERATE DATA MENGGUNAKAN ELOQUENT MODEL
         for ($i = 0; $i < 5; $i++) {
@@ -128,7 +132,7 @@ class DummySystemSeeder extends Seeder
                 // Konversi juga object UUID pivot ini menjadi string murni
                 $user->roles()->attach($faker->randomElement($roles), [
                     'id'     => (string) Str::uuid(),
-                    'app_id' => $appId
+                    'app_id' => $appId,
                 ]);
             }
         }

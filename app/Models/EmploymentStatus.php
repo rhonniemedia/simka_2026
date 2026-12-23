@@ -16,4 +16,12 @@ class EmploymentStatus extends Model
     protected $keyType = 'string';
 
     protected $guarded = ['id'];
+
+    protected $casts = [
+        'is_asn'             => 'boolean',
+        'has_grade_history'  => 'boolean',
+        'has_salary_history' => 'boolean',
+        'has_prior_service'  => 'boolean',
+        'is_system'          => 'boolean',
+    ];
 }

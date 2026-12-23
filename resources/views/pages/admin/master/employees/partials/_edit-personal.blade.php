@@ -42,6 +42,9 @@ $formConfig = [
 'updateUrl' => route('admin.personnel.data.update-step', ['id' => '__ID__']),
 'discardUrl' => $isDraft ? route('admin.personnel.data.discard-draft', ['id' => $staff->id]) : null,
 'createUrl' => route('admin.personnel.data.create'),
+'priorServiceStatusIds' => $employmentOptions->where('has_prior_service', true)->pluck('id')->map(fn($id) => (string) $id)->values()->all(),
+'employmentId' => (string) old('employment_id', $staff->employment_id ?? ''),
+'nip' => (string) old('nip', $vault->nip ?? ''),
 'prior' => [
 'enabled' => $priorServiceValue === '1',
 'lastRank' => '',
@@ -112,8 +115,15 @@ $err = fn(string $field) => new \Illuminate\Support\HtmlString(
                 stepFields: { 1: ['nik'], 2: ['nip'], 3: ['phone_number', 'email'], 4: ['npwp', 'bank_account'] },
 
                 /* TMT masa kerja = TMT pangkat terakhir dikurangi masa kerja. */
+                /* Status dengan has_prior_service tanpa peninjauan: TMT masa kerja diambil dari NIP. */
+                get fromNip() {
+                    return this.priorServiceStatusIds.includes(String(this.employmentId)) && !this.prior.enabled;
+                },
                 get priorDate() {
-                    if (!this.prior.enabled) return '';
+                    if (this.fromNip) {
+                        const m = String(this.nip).trim().match(/^\d{8}(\d{4})(0[1-9]|1[0-2])\d{4}$/);
+                        return m ? m[1] + '-' + m[2] + '-01' : '';
+                    }
                     if (!this.prior.lastRank) return this.prior.initial;
                     const years = parseInt(this.prior.years) || 0;
                     const months = parseInt(this.prior.months) || 0;
@@ -149,6 +159,18 @@ $err = fn(string $field) => new \Illuminate\Support\HtmlString(
                         this.validateField(f, String(fd.get(f) || '').trim());
                         if (this.errors[f]) ok = false;
                     });
+                    if (step === 2 && !this.fromNip) {
+                        const years = Number(this.prior.years || 0);
+                        const months = Number(this.prior.months || 0);
+                        let msg = '';
+                        if (years < 0 || months < 0 || months > 11) msg = 'Tahun tidak boleh negatif dan bulan harus 0 sampai 11.';
+                        else if (!this.prior.lastRank && (years || months)) msg = 'Isi TMT pangkat terakhir agar masa kerja dapat dihitung.';
+                        else if (!this.priorDate) msg = 'TMT masa kerja wajib diisi.';
+                        if (msg) {
+                            this.errors.prior_service_period_effective_date = msg;
+                            ok = false;
+                        }
+                    }
                     if (!ok) this.$nextTick(() => this.scrollToFirstError());
                     return ok;
                 },
@@ -315,7 +337,7 @@ $err = fn(string $field) => new \Illuminate\Support\HtmlString(
                     {{-- Step (lingkaran ikon + label) --}}
                     <div class="flex flex-col items-center gap-1.5 shrink-0">
                         <button type="button"
-                            @click="if ({{ $number }} <= maxStep) step = {{ $number }}"
+                            @click="goToStep({{ $number }})"
                             :disabled="saving"
                             class="flex items-center justify-center size-10 sm:size-11 rounded-full transition-all duration-300"
                             :class="{
@@ -437,12 +459,14 @@ $err = fn(string $field) => new \Illuminate\Support\HtmlString(
                         </div>
                         <div>
                             <label class="block text-sm font-medium text-foreground mb-1.5">Status Kepegawaian <span class="text-error">*</span></label>
-                            <x-ui.select name="employment_id" :options="$employmentSelectOptions" :value="old('employment_id', $staff->employment_id ?? '')" required placeholder="-- Pilih Status --" />
+                            <div @change="employmentId = $event.target.value">
+                                <x-ui.select name="employment_id" :options="$employmentSelectOptions" :value="old('employment_id', $staff->employment_id ?? '')" required placeholder="-- Pilih Status --" />
+                            </div>
                             {{ $err('employment_id') }}
                         </div>
                         <div>
                             <label class="block text-sm font-medium text-foreground mb-1.5">NIP</label>
-                            <input type="text" name="nip" value="{{ old('nip', $vault->nip ?? '') }}" placeholder="15-20 Digit NIP"
+                            <input type="text" name="nip" x-model="nip" value="{{ old('nip', $vault->nip ?? '') }}" placeholder="15-20 Digit NIP"
                                 :class="errors.nip ? 'border-error focus:ring-error/20 focus:border-error' : 'border-border focus:ring-primary/20 focus:border-primary'"
                                 class="w-full rounded-xl border px-3.5 py-2.5 text-sm focus:outline-none transition-colors">
                             {{ $err('nip') }}
@@ -487,7 +511,7 @@ $err = fn(string $field) => new \Illuminate\Support\HtmlString(
                                     <div class="min-w-0">
                                         <h4 class="text-xs font-bold uppercase tracking-wider text-indigo-950">Peninjauan Masa Kerja <span class="text-error">*</span></h4>
                                         <p class="text-[11px] font-medium text-indigo-800/80 mt-0.5 leading-snug">
-                                            Gunakan jika ada masa kerja sebelum PNS yang diakui.
+                                            Pilih “Ya” jika ada masa kerja sebelumnya yang diakui.
                                         </p>
                                     </div>
                                 </div>
@@ -496,7 +520,7 @@ $err = fn(string $field) => new \Illuminate\Support\HtmlString(
                                     {{ $err('prior_service_period') }}
                                 </div>
                             </div>
-                            <div x-show="prior.enabled" x-cloak class="md:col-span-2 grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t border-indigo-200/60">
+                            <div x-show="employmentId && !fromNip" x-cloak class="md:col-span-2 grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t border-indigo-200/60">
                                 <div>
                                     <label class="block text-xs font-semibold text-indigo-950 mb-1.5">TMT Pangkat Terakhir</label>
                                     <input type="date" name="last_rank_effective_date" x-model="prior.lastRank" placeholder="YYYY-MM-DD" class="w-full rounded-xl border border-indigo-300 bg-white px-3.5 py-2.5 text-sm focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 shadow-sm text-foreground">
@@ -514,12 +538,15 @@ $err = fn(string $field) => new \Illuminate\Support\HtmlString(
                                         </div>
                                     </div>
                                 </div>
-                                <div class="md:col-span-2" x-show="priorDate" x-cloak>
-                                    <p class="text-[11px] font-medium text-indigo-900/80">
-                                        TMT masa kerja yang akan disimpan: <span class="font-bold" x-text="priorDate"></span>
-                                    </p>
-                                    {{ $err('prior_service_period_effective_date') }}
-                                </div>
+                            </div>
+                            <div class="md:col-span-2">
+                                <p x-show="priorDate" x-cloak class="text-[11px] font-medium text-indigo-900/80">
+                                    TMT masa kerja yang akan disimpan: <span class="font-bold" x-text="priorDate"></span>
+                                </p>
+                                <p x-show="fromNip && !priorDate" x-cloak class="text-[11px] font-medium text-indigo-900/80">
+                                    Isi NIP 18 digit untuk menentukan TMT masa kerja.
+                                </p>
+                                {{ $err('prior_service_period_effective_date') }}
                             </div>
                         </div>
                         <input type="hidden" name="prior_service_period_effective_date" :value="priorDate">

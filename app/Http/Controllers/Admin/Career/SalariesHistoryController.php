@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Admin\Career;
 use App\Http\Controllers\Controller;
 use App\Models\AsnPositionHistory;
 use App\Models\Data;
+use App\Models\EmploymentStatus;
 use App\Models\PeriodicSalaryHistory;
 use App\Services\PdfService;
 use App\Services\Personnel\RetirementCalculator;
@@ -13,7 +14,6 @@ use App\Services\Staff\StaffDocumentService;
 use App\Support\TableSort;
 use Carbon\Carbon;
 use DateTimeImmutable;
-use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Arr;
@@ -30,9 +30,6 @@ class SalariesHistoryController extends Controller
     /** Kode kategori dokumen untuk SK berkala (tabel staff_document_categories). */
     private const SK_CATEGORY = 'sk_berkala';
 
-    /** Status kepegawaian (slug) yang ditampilkan di daftar gaji berkala. */
-    private const INCLUDED_EMPLOYMENT_SLUGS = ['pns'];
-
     private const PER_PAGE = 10;
 
     public function index(Request $request)
@@ -43,12 +40,11 @@ class SalariesHistoryController extends Controller
             return is_string($value) ? trim($value) : '';
         };
 
-        $search       = $input('search');
-        $filterStatus = $input('filter_verification_status');
-        $filterYear   = $input('filter_year');
+        $search                 = $input('search');
+        $filterEmploymentStatus = $input('filter_employment_status');
+        $filterYear             = $input('filter_year');
 
-        $filterStatus = in_array($filterStatus, ['verified', 'draft', 'rejected'], true) ? $filterStatus : '';
-        $filterYear   = ctype_digit($filterYear) ? $filterYear : '';
+        $filterYear = ctype_digit($filterYear) ? $filterYear : '';
 
         $sorter = TableSort::make($request, [
             'name'           => null,
@@ -58,19 +54,13 @@ class SalariesHistoryController extends Controller
 
         $allItems = $this->buildPeriodicRows();
 
-        $filteredItems = $allItems->filter(function (PeriodicSalaryHistory $h) use ($search, $filterStatus, $filterYear) {
+        $filteredItems = $allItems->filter(function (PeriodicSalaryHistory $h) use ($search, $filterEmploymentStatus, $filterYear) {
             if ($search !== '' && mb_stripos((string) ($h->staff?->name ?? ''), $search) === false) {
                 return false;
             }
 
-            if ($filterStatus === 'draft') {
-                if (in_array($h->verification_status, ['verified', 'rejected'], true)) {
-                    return false;
-                }
-            } elseif (in_array($filterStatus, ['verified', 'rejected'], true)) {
-                if ($h->verification_status !== $filterStatus) {
-                    return false;
-                }
+            if ($filterEmploymentStatus !== '' && (string) ($h->staff?->employment_id ?? '') !== $filterEmploymentStatus) {
+                return false;
             }
 
             if ($filterYear !== '') {
@@ -117,7 +107,9 @@ class SalariesHistoryController extends Controller
 
         $histories = $this->paginateCollection($sortedItems, $request);
 
-        $filterVerificationStatus = $filterStatus;
+        $employmentOptions = EmploymentStatus::where('has_salary_history', true)
+            ->orderBy('code')
+            ->get(['id', 'name']);
 
         $yearOptions = $allItems
             ->map(fn($h) => $h->effective_date ? Carbon::parse($h->effective_date)->addYears(2)->year : null)
@@ -132,7 +124,7 @@ class SalariesHistoryController extends Controller
 
         return view(
             'pages.admin.career.salaries.index',
-            compact('histories', 'search', 'filterVerificationStatus', 'filterYear', 'yearOptions') + $sorter->viewData()
+            compact('histories', 'search', 'filterEmploymentStatus', 'employmentOptions', 'filterYear', 'yearOptions') + $sorter->viewData()
         );
     }
 
@@ -325,15 +317,15 @@ class SalariesHistoryController extends Controller
     }
 
     /**
-     * Ambil seluruh PNS aktif yang lengkap (baik yang sudah punya berkala maupun belum),
-     * tempelkan riwayat berkala terbaru (atau instance kosong jika belum ada),
+     * Ambil seluruh pegawai aktif yang status kepegawaiannya memiliki riwayat gaji berkala
+     * (has_salary_history = true), tempelkan riwayat berkala terbaru (atau placeholder jika belum ada),
      * lalu saring yang melewati batas masa kerja golongan dan yang sudah mencapai batas usia pensiun.
      */
     private function buildPeriodicRows(): Collection
     {
         $staffList = Data::completed()
             ->active()
-            ->whereHas('employmentStatus', fn($q) => $q->whereIn('slug', self::INCLUDED_EMPLOYMENT_SLUGS))
+            ->whereHas('employmentStatus', fn($q) => $q->where('has_salary_history', true))
             ->with([
                 'vault',
                 'gradeHistories.grade.group',
@@ -468,12 +460,12 @@ class SalariesHistoryController extends Controller
         }
 
         return $request->validate([
-            'effective_date' => ['required', 'date', $unique],
-            'decree_number'  => ['nullable', 'string', 'max:255', 'required_with:file'],
-            'decree_date'    => ['required', 'date'],
-            'base_salary'    => 'nullable|numeric',
+            'effective_date'      => ['required', 'date', $unique],
+            'decree_number'       => ['nullable', 'string', 'max:255', 'required_with:file'],
+            'decree_date'         => ['required', 'date'],
+            'base_salary'         => 'nullable|numeric',
             'verification_status' => 'nullable|in:draft,verified,rejected',
-            'file'           => ['nullable', 'file', 'mimes:pdf', 'max:' . StaffDocumentService::MAX_SIZE_KB],
+            'file'                => ['nullable', 'file', 'mimes:pdf', 'max:' . StaffDocumentService::MAX_SIZE_KB],
         ], [
             'effective_date.required'     => 'TMT Berkala (Terhitung Mulai Tanggal) wajib diisi.',
             'effective_date.unique'       => 'Riwayat gaji berkala pada TMT (Tanggal) tersebut sudah ada untuk pegawai ini.',

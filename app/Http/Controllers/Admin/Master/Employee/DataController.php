@@ -306,7 +306,8 @@ class DataController extends Controller
             && filled($staff->personnel_id)
             && filled($staff->position_id)
             && filled($staff->status_effective_date)
-            && $staff->prior_service_period !== null;
+            && $staff->prior_service_period !== null
+            && filled($staff->prior_service_period_effective_date);
 
         if (!$step2Done) {
             return 2;
@@ -582,12 +583,52 @@ class DataController extends Controller
 
     private function validateStep(Request $request, int $step, ?string $ignoreStaffId = null): array
     {
-        return \Illuminate\Support\Facades\Validator::make(
+        $validated = \Illuminate\Support\Facades\Validator::make(
             $request->all(),
             $this->stepRules($step, $ignoreStaffId),
             $this->validationMessages(),
             $this->validationAttributes()
         )->validate();
+
+        return $step === 2 ? $this->resolveServiceStartDate($validated) : $validated;
+    }
+
+    /**
+     * TMT masa kerja wajib ada untuk semua pegawai.
+     * Status dengan flag has_prior_service tanpa peninjauan: diambil dari NIP.
+     * Selain itu: dari form.
+     */
+    private function resolveServiceStartDate(array $validated): array
+    {
+        $hasPriorService = (bool) EmploymentStatus::whereKey($validated['employment_id'])->value('has_prior_service');
+
+        if ($hasPriorService && $validated['prior_service_period'] === '0') {
+            $date = $this->serviceStartFromNip((string) ($validated['nip'] ?? ''));
+
+            if ($date === null) {
+                throw ValidationException::withMessages([
+                    'nip' => 'NIP PNS/CPNS wajib 18 digit dengan TMT CPNS yang valid (digit ke-9 sampai 14).',
+                ]);
+            }
+
+            $validated['prior_service_period_effective_date'] = $date;
+        } elseif (blank($validated['prior_service_period_effective_date'] ?? null)) {
+            throw ValidationException::withMessages([
+                'prior_service_period_effective_date' => 'TMT masa kerja wajib diisi.',
+            ]);
+        }
+
+        return $validated;
+    }
+
+    /** NIP PNS: tanggal lahir (8), TMT CPNS tahun+bulan (6), jenis kelamin (1), nomor urut (3). */
+    private function serviceStartFromNip(string $nip): ?string
+    {
+        if (!preg_match('/^\d{8}(\d{4})(\d{2})\d{4}$/', $nip, $m) || !checkdate((int) $m[2], 1, (int) $m[1])) {
+            return null;
+        }
+
+        return "{$m[1]}-{$m[2]}-01";
     }
 
     private function stepRules(int $step, ?string $ignoreStaffId = null): array
@@ -738,11 +779,6 @@ class DataController extends Controller
     private function staffAttributesFor(int $step, array $validated): array
     {
         $data = $this->blankToNull(Arr::only($validated, self::STAFF_FIELDS[$step] ?? []));
-
-        // Tanpa peninjauan masa kerja, tanggal TMT-nya tidak boleh tersisa.
-        if (($data['prior_service_period'] ?? null) === '0') {
-            $data['prior_service_period_effective_date'] = null;
-        }
 
         return $data;
     }

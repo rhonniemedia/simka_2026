@@ -12,16 +12,15 @@ $pdfYearOptions = collect($yearOptions ?? [])
 ->prepend(['value' => '', 'label' => 'Semua tahun'])
 ->all();
 @endphp
-{{-- PERBAIKAN: Mengubah px-4 menjadi px-5, dan md:p-8 menjadi md:px-8 md:py-8, ditambah w-full agar 100% presisi sejajar dengan Topbar --}}
 <div class="w-full px-5 py-6 md:px-8 md:py-8"
     x-data="{ 
         filterModalOpen: false,
-        isFilterActive: {{ (!empty($filterStatus) || !empty($filterYear)) ? 'true' : 'false' }},
+        isFilterActive: {{ (!empty($filterEmploymentStatus) || !empty($filterYear)) ? 'true' : 'false' }},
         checkFilterStatus() {
-            const status = document.querySelector('[name=filter_verification_status]')?.value || '';
+            const employment = document.querySelector('[name=filter_employment_status]')?.value || '';
             const year = document.querySelector('[name=filter_year]')?.value || '';
             
-            this.isFilterActive = (status !== '' || year !== '');
+            this.isFilterActive = (employment !== '' || year !== '');
         }
     }"
     @htmx:after-request.document="checkFilterStatus()">
@@ -48,8 +47,6 @@ $pdfYearOptions = collect($yearOptions ?? [])
             this.open = false;
         }
     }"
-                {{-- Daftar <x-ui.select> di-teleport ke body, jadi klik pada opsinya dianggap "di luar" menu ini.
-                     Klik di dalam daftar tersebut (fixed z-[9999]) diabaikan agar menu tidak tertutup. --}}
                 @click.window="if (open && !$el.contains($event.target) && !$event.target.closest('.fixed.z-\\[9999\\]')) open = false"
                 @keydown.escape.window="open = false">
 
@@ -171,7 +168,8 @@ $pdfYearOptions = collect($yearOptions ?? [])
     </div>
 
     @include('pages.admin.career.salaries.partials._filter-modal', [
-    'filterVerificationStatus' => $filterVerificationStatus ?? '',
+    'filterEmploymentStatus' => $filterEmploymentStatus ?? '',
+    'employmentOptions' => $employmentOptions ?? collect(),
     'filterYear' => $filterYear ?? '',
     ])
 

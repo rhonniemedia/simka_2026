@@ -37,10 +37,10 @@ $method = $isEdit ? 'hx-put' : 'hx-post';
             class="flex flex-col flex-1 min-h-0">
             @csrf
 
-            <div class="p-4 sm:p-6 space-y-4">
+            <div class="p-4 sm:p-6 space-y-4 overflow-y-auto">
                 <div>
                     <label class="block text-sm font-medium text-foreground mb-1.5">Kode <span class="text-error">*</span></label>
-                    <input type="text" name="code" value="{{ old('code', $item->code ?? '') }}" required placeholder="Contoh: PNS" class="w-full rounded-xl border border-border px-3.5 py-2.5 text-sm focus:ring-2 focus:ring-primary/20 focus:border-primary">
+                    <input type="text" name="code" value="{{ old('code', $item->code ?? '') }}" required placeholder="Contoh: 1" class="w-full rounded-xl border border-border px-3.5 py-2.5 text-sm focus:ring-2 focus:ring-primary/20 focus:border-primary">
                 </div>
 
                 <div>
@@ -50,7 +50,51 @@ $method = $isEdit ? 'hx-put' : 'hx-post';
 
                 <div>
                     <label class="block text-sm font-medium text-foreground mb-1.5">Alias</label>
-                    <input type="text" name="alias" value="{{ old('alias', $item->alias ?? '') }}" placeholder="Singkatan (opsional)" class="w-full rounded-xl border border-border px-3.5 py-2.5 text-sm focus:ring-2 focus:ring-primary/20 focus:border-primary">
+                    <input type="text" name="alias" value="{{ old('alias', $item->alias ?? '') }}" placeholder="Contoh: PNS (opsional, dipakai untuk slug)" class="w-full rounded-xl border border-border px-3.5 py-2.5 text-sm focus:ring-2 focus:ring-primary/20 focus:border-primary">
+                    @if ($isEdit && $item->is_system)
+                    <p class="mt-1.5 text-[11px] text-secondary flex items-center gap-1">
+                        <i data-lucide="lock" class="size-3 shrink-0"></i>
+                        <span>Status bawaan sistem: mengubah nama/alias tidak akan mengubah slug (<code>{{ $item->slug }}</code>).</span>
+                    </p>
+                    @endif
+                </div>
+
+                {{-- Aturan / Flags --}}
+                <div class="pt-3 border-t border-border">
+                    <p class="text-xs font-bold uppercase tracking-wider text-secondary mb-2.5">Aturan &amp; Modul Aktif</p>
+                    <div class="space-y-2.5">
+                        <label class="flex items-start gap-2.5 cursor-pointer">
+                            <input type="checkbox" name="is_asn" value="1" @checked(old('is_asn', $item->is_asn ?? false)) class="mt-0.5 rounded border-border text-primary focus:ring-primary/20">
+                            <div>
+                                <div class="text-sm font-medium text-foreground leading-tight">Termasuk ASN</div>
+                                <div class="text-[11px] text-secondary">Dihitung di Dashboard, Mutasi, dan Pensiun.</div>
+                            </div>
+                        </label>
+
+                        <label class="flex items-start gap-2.5 cursor-pointer">
+                            <input type="checkbox" name="has_grade_history" value="1" @checked(old('has_grade_history', $item->has_grade_history ?? false)) class="mt-0.5 rounded border-border text-primary focus:ring-primary/20">
+                            <div>
+                                <div class="text-sm font-medium text-foreground leading-tight">Riwayat Pangkat / Golongan</div>
+                                <div class="text-[11px] text-secondary">Tampil di modul Riwayat Pangkat.</div>
+                            </div>
+                        </label>
+
+                        <label class="flex items-start gap-2.5 cursor-pointer">
+                            <input type="checkbox" name="has_salary_history" value="1" @checked(old('has_salary_history', $item->has_salary_history ?? false)) class="mt-0.5 rounded border-border text-primary focus:ring-primary/20">
+                            <div>
+                                <div class="text-sm font-medium text-foreground leading-tight">Riwayat Gaji Berkala</div>
+                                <div class="text-[11px] text-secondary">Tampil di modul Riwayat Gaji.</div>
+                            </div>
+                        </label>
+
+                        <label class="flex items-start gap-2.5 cursor-pointer">
+                            <input type="checkbox" name="has_prior_service" value="1" @checked(old('has_prior_service', $item->has_prior_service ?? false)) class="mt-0.5 rounded border-border text-primary focus:ring-primary/20">
+                            <div>
+                                <div class="text-sm font-medium text-foreground leading-tight">Masa Kerja Sebelumnya</div>
+                                <div class="text-[11px] text-secondary">Mengaktifkan field &amp; aturan masa kerja sebelumnya.</div>
+                            </div>
+                        </label>
+                    </div>
                 </div>
             </div>
 

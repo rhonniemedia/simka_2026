@@ -28,9 +28,6 @@ class TransferController extends Controller
     /** Status yang boleh diaktifkan kembali lewat tombol "Reaktivasi". */
     private const REACTIVATABLE_STATUSES = ['transferred', 'resigned'];
 
-    /** Status kepegawaian (slug) yang muncul di filter: PNS, PPPK, dan PPPK Paruh Waktu. */
-    private const INCLUDED_EMPLOYMENT_SLUGS = ['pns', 'pppk', 'pppkpw'];
-
     /**
      * Kode kategori berkas SK menurut status tujuan (kolom `code` di
      * staff_document_categories). 'active' = alur Reaktivasi.
@@ -61,10 +58,10 @@ class TransferController extends Controller
 
     public function index(Request $request)
     {
-        $search = trim((string) $request->input('search', ''));
+        $search = trim((string)$request->input('search', ''));
         $hasSearch = $search !== '';
         // Escape wildcard LIKE (\, %, _) agar input pengguna dicari apa adanya.
-        $like = '%' . str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $search) . '%';
+        $like = '\%' . str_replace(['\\', '\%', '_'], ['\\\\', '\\%', '\\_'], $search) . '%';
 
         $year = $request->input('year');
         $filterStatus = $request->input('filter_status');
@@ -89,9 +86,7 @@ class TransferController extends Controller
                     ->limit(1),
             ]);
 
-        if ($year === 'all') {
-            // Tanpa batasan tahun sama sekali.
-        } elseif (!empty($year)) {
+        if ($year === 'all') { // Tanpa batasan tahun sama sekali. } elseif (!empty($year)) {
             $query->whereYear('status_effective_date', $year);
         } elseif ($hasSearch) {
             // Saat mencari tanpa memilih tahun, cari di semua periode agar pegawai
@@ -118,7 +113,7 @@ class TransferController extends Controller
 
         // Partial hanya untuk request htmx biasa. Restore riwayat (tombol Back/Forward)
         // harus mendapat halaman penuh.
-        if ($request->header('HX-Request') && ! $request->header('HX-History-Restore-Request')) {
+        if ($request->header('HX-Request') && !$request->header('HX-History-Restore-Request')) {
             return response()
                 ->view(self::TABLE_VIEW, compact('staffList'))
                 ->header('Vary', 'HX-Request');
@@ -136,7 +131,7 @@ class TransferController extends Controller
             range((int) now()->year, (int) ($earliestYear ?: now()->year))
         );
 
-        $employmentOptions = EmploymentStatus::whereIn('slug', self::INCLUDED_EMPLOYMENT_SLUGS)
+        $employmentOptions = EmploymentStatus::where('is_asn', true)
             ->orderBy('code')
             ->get(['id', 'name']);
 
@@ -215,9 +210,7 @@ class TransferController extends Controller
                     ],
                     'to_status' => ['required', Rule::in(self::MUTATION_TARGET_STATUSES)],
                 ]),
-                $this->messages([
-                    'staff_id.exists' => 'Pegawai yang dipilih tidak valid atau sudah tidak berstatus aktif.',
-                ]),
+                $this->messages(['staff_id.exists' => 'Pegawai yang dipilih tidak valid atau sudah tidak berstatus aktif.',]),
                 $this->attributes()
             );
 
@@ -244,9 +237,7 @@ class TransferController extends Controller
                         ),
                     ],
                 ]),
-                $this->messages([
-                    'staff_id.exists' => 'Pegawai yang dipilih tidak valid atau tidak berstatus Pindah/Mengundurkan Diri.',
-                ]),
+                $this->messages(['staff_id.exists' => 'Pegawai yang dipilih tidak valid atau tidak berstatus Pindah/Mengundurkan Diri.',]),
                 $this->attributes()
             );
 

@@ -47,7 +47,7 @@
                     </th>
                     <th class="w-[45%] px-4 py-3 text-sm font-bold text-secondary tracking-wider">
                         Informasi
-                        <div class="text-[11px] font-normal normal-case">Alias</div>
+                        <div class="text-[11px] font-normal normal-case">Alias | Aturan Aktif</div>
                     </th>
                     <th class="w-[10%] px-4 py-3 text-sm font-bold text-secondary tracking-wider">
                         Aksi
@@ -68,8 +68,13 @@
                                 </div>
                             </div>
                             <div>
-                                <div class="font-semibold text-foreground text-sm whitespace-nowrap">
-                                    {{ $item->name }}
+                                <div class="flex items-center gap-2 font-semibold text-foreground text-sm whitespace-nowrap">
+                                    <span>{{ $item->name }}</span>
+                                    @if ($item->is_system)
+                                    <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-600 text-[10px] font-semibold" title="Status bawaan sistem (slug terkunci & tidak dapat dihapus)">
+                                        <i data-lucide="lock" class="size-2.5"></i> Sistem
+                                    </span>
+                                    @endif
                                 </div>
                                 <div class="flex items-center gap-1.5 text-xs text-secondary mt-0.5 whitespace-nowrap">
                                     <span class="inline-block size-1.5 rounded-full bg-emerald-500 shrink-0"></span>
@@ -79,8 +84,25 @@
                         </div>
                     </td>
 
-                    <td class="px-5 py-4 min-w-[160px]">
+                    <td class="px-5 py-4 min-w-[200px]">
                         <div class="text-sm font-medium text-foreground whitespace-nowrap">{{ $item->alias ?: '-' }}</div>
+                        <div class="flex flex-wrap items-center gap-1 mt-1.5">
+                            @if ($item->is_asn)
+                            <span class="inline-flex items-center px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 text-[10px] font-semibold">ASN</span>
+                            @endif
+                            @if ($item->has_grade_history)
+                            <span class="inline-flex items-center px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 text-[10px] font-semibold">Pangkat</span>
+                            @endif
+                            @if ($item->has_salary_history)
+                            <span class="inline-flex items-center px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 text-[10px] font-semibold">Gaji</span>
+                            @endif
+                            @if ($item->has_prior_service)
+                            <span class="inline-flex items-center px-1.5 py-0.5 rounded bg-purple-50 text-purple-700 text-[10px] font-semibold">Masa Kerja</span>
+                            @endif
+                            @if (!$item->is_asn && !$item->has_grade_history && !$item->has_salary_history && !$item->has_prior_service)
+                            <span class="text-[11px] text-secondary">Tidak ada aturan khusus</span>
+                            @endif
+                        </div>
                     </td>
 
                     <td class="px-5 py-4 min-w-[120px]">
@@ -94,10 +116,12 @@
                                 <button type="button" @click="open = false" hx-get="{{ route('admin.master.employment-statuses.edit', $item->id) }}" hx-target="#modal-container" hx-swap="innerHTML" class="flex items-center gap-2 mx-2 px-3 py-2 rounded-lg text-sm text-foreground hover:bg-muted transition-colors cursor-pointer text-left">
                                     <i data-lucide="file-pen-line" class="size-4 text-secondary"></i> Edit Data
                                 </button>
+                                @if (!$item->is_system)
                                 <div class="my-2 border-t border-border"></div>
                                 <button type="button" @click="open = false; ShowConfirm({ title: 'Hapus Status?', message: 'Yakin ingin menghapus status ini?', confirmText: 'Ya, Hapus', cancelText: 'Batal' }, () => { htmx.ajax('DELETE', '{{ route('admin.master.employment-statuses.destroy', $item->id) }}', { swap: 'none', headers: { 'X-CSRF-TOKEN': document.querySelector('meta[name=csrf-token]')?.content ?? '{{ csrf_token() }}' } }); })" class="flex items-center gap-2 mx-2 px-3 py-2 rounded-lg text-sm text-error hover:bg-error/10 transition-colors cursor-pointer text-left">
                                     <i data-lucide="trash-2" class="size-4"></i> Hapus Data
                                 </button>
+                                @endif
                             </div>
                         </div>
                     </td>
@@ -123,16 +147,37 @@
         <div class="py-3.5 flex items-center gap-3">
             <div class="size-9 rounded-xl {{ $color['bg'] }} {{ $color['text'] }} flex items-center justify-center font-bold text-xs shrink-0">{{ substr($item->code, 0, 2) }}</div>
             <div class="min-w-0 flex-1">
-                <div class="text-sm font-semibold text-foreground truncate">{{ $item->name }}</div>
+                <div class="flex items-center gap-1.5">
+                    <span class="text-sm font-semibold text-foreground truncate">{{ $item->name }}</span>
+                    @if ($item->is_system)
+                    <i data-lucide="lock" class="size-3 text-slate-500 shrink-0" title="Status bawaan sistem"></i>
+                    @endif
+                </div>
                 <div class="text-xs text-secondary mt-0.5 truncate">Kode: <span class="font-medium text-foreground">{{ $item->code }}</span></div>
+                <div class="flex flex-wrap items-center gap-1 mt-1">
+                    @if ($item->is_asn)
+                    <span class="px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 text-[10px] font-semibold">ASN</span>
+                    @endif
+                    @if ($item->has_grade_history)
+                    <span class="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 text-[10px] font-semibold">Pangkat</span>
+                    @endif
+                    @if ($item->has_salary_history)
+                    <span class="px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 text-[10px] font-semibold">Gaji</span>
+                    @endif
+                    @if ($item->has_prior_service)
+                    <span class="px-1.5 py-0.5 rounded bg-purple-50 text-purple-700 text-[10px] font-semibold">Masa Kerja</span>
+                    @endif
+                </div>
             </div>
             <div class="flex items-center gap-1.5 shrink-0">
                 <button type="button" hx-get="{{ route('admin.master.employment-statuses.edit', $item->id) }}" hx-target="#modal-container" hx-swap="innerHTML" class="size-8 flex items-center justify-center rounded-lg border border-border bg-white text-secondary hover:text-blue-600 hover:border-blue-600 transition-colors">
                     <i data-lucide="file-pen-line" class="size-4"></i>
                 </button>
+                @if (!$item->is_system)
                 <button type="button" @click="ShowConfirm({ title: 'Hapus?', message: 'Yakin hapus status ini?', confirmText: 'Ya', cancelText: 'Batal' }, () => { htmx.ajax('DELETE', '{{ route('admin.master.employment-statuses.destroy', $item->id) }}', { swap: 'none', headers: { 'X-CSRF-TOKEN': '{{ csrf_token() }}' } }); })" class="size-8 flex items-center justify-center rounded-lg border border-border bg-white text-secondary hover:text-error hover:border-error transition-colors">
                     <i data-lucide="trash-2" class="size-4"></i>
                 </button>
+                @endif
             </div>
         </div>
         @empty

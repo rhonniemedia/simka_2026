@@ -26,6 +26,21 @@
         class="flex flex-col flex-1 overflow-hidden">
 
         <div class="flex-1 overflow-y-auto p-4 sm:p-6 space-y-5 sm:space-y-6">
+            @php
+            $gradeSelectOptions = collect($grades ?? [])
+            ->map(fn($grade) => [
+            'value' => (string) $grade->id,
+            'label' => $grade->grade_name . ' (' . $grade->grade_code . ')',
+            ])
+            ->values()
+            ->all();
+
+            $yearSelectOptions = collect($yearOptions ?? [])
+            ->map(fn($year) => ['value' => (string) $year, 'label' => (string) $year])
+            ->values()
+            ->all();
+            @endphp
+
             <div class="space-y-3">
                 <p class="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-secondary">
                     <i data-lucide="filter" class="size-3.5"></i>
@@ -34,25 +49,19 @@
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
                     <div>
                         <label class="block text-sm text-foreground mb-2 font-medium">Golongan / Pangkat</label>
-                        <select name="filter_grade_id" class="w-full rounded-xl border border-border px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/30 bg-white">
-                            <option value="">Semua Golongan</option>
-                            @foreach ($grades as $grade)
-                            <option value="{{ $grade->id }}" @selected(($filterGradeId ?? '' )==$grade->id)>
-                                {{ $grade->grade_name }} ({{ $grade->grade_code }})
-                            </option>
-                            @endforeach
-                        </select>
+                        <x-ui.select
+                            name="filter_grade_id"
+                            :options="$gradeSelectOptions"
+                            value="{{ $filterGradeId ?? '' }}"
+                            placeholder="Semua Golongan" />
                     </div>
                     <div>
                         <label class="block text-sm text-foreground mb-2 font-medium">Tahun TMT</label>
-                        <select name="filter_year" class="w-full rounded-xl border border-border px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/30 bg-white">
-                            <option value="">Semua Tahun</option>
-                            @foreach ($yearOptions as $year)
-                            <option value="{{ $year }}" @selected(($filterYear ?? '' )==$year)>
-                                {{ $year }}
-                            </option>
-                            @endforeach
-                        </select>
+                        <x-ui.select
+                            name="filter_year"
+                            :options="$yearSelectOptions"
+                            value="{{ $filterYear ?? '' }}"
+                            placeholder="Semua Tahun" />
                     </div>
                 </div>
             </div>
@@ -62,8 +71,8 @@
         <div class="px-4 sm:px-6 py-4 border-t border-border bg-gray-50/50 flex flex-col-reverse sm:flex-row items-center sm:justify-end shrink-0 gap-3">
             <button type="button"
                 @click="
-                    $el.closest('form').querySelectorAll('select').forEach(el => { el.selectedIndex = 0; });
-                    htmx.trigger($el.closest('form'), 'submit');
+                    $dispatch('reset-filters');
+                    setTimeout(() => { document.getElementById('btn-apply-filter').click(); }, 50);
                 "
                 class="flex items-center justify-center gap-1.5 w-full sm:w-auto px-4 py-2.5 rounded-xl border border-border bg-white text-secondary text-sm font-semibold hover:bg-muted hover:text-foreground transition-all cursor-pointer">
                 <i data-lucide="rotate-ccw" class="size-3.5"></i>

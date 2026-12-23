@@ -24,9 +24,6 @@ class GradeHistoryController extends Controller
     /** Kode kategori dokumen untuk SK pangkat (tabel staff_document_categories). */
     private const SK_CATEGORY = 'sk_pangkat';
 
-    /** Status kepegawaian (slug) yang ditampilkan di daftar kepangkatan. */
-    private const INCLUDED_EMPLOYMENT_SLUGS = ['pns'];
-
     private const PER_PAGE = 10;
 
     public function index(Request $request)
@@ -277,14 +274,14 @@ class GradeHistoryController extends Controller
     }
 
     /**
-     * Ambil seluruh PNS aktif yang lengkap (baik yang sudah punya riwayat kepangkatan maupun belum),
-     * lalu tempelkan riwayat pangkat terbaru (atau instance kosong jika belum ada).
+     * Ambil seluruh pegawai aktif yang status kepegawaiannya memiliki riwayat kepangkatan
+     * (has_grade_history = true), lalu tempelkan riwayat pangkat terbaru (atau placeholder jika belum ada).
      */
     private function buildGradeRows(): Collection
     {
         $staffList = Data::completed()
             ->active()
-            ->whereHas('employmentStatus', fn($q) => $q->whereIn('slug', self::INCLUDED_EMPLOYMENT_SLUGS))
+            ->whereHas('employmentStatus', fn($q) => $q->where('has_grade_history', true))
             ->with([
                 'vault',
                 'gradeHistories' => fn($q) => $q->with(['grade', 'documents.category'])
