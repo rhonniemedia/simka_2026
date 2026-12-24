@@ -8,12 +8,13 @@
 <div class="w-full px-5 py-6 md:px-8 md:py-8"
     x-data="{
         filterModalOpen: false,
-        isFilterActive: {{ (!empty($filterStatus) || !empty($year) || !empty($filterEmploymentStatus)) ? 'true' : 'false' }},
+        isFilterActive: {{ (!empty($filterDirection) || !empty($filterStatus) || !empty($year) || !empty($filterEmploymentStatus)) ? 'true' : 'false' }},
         checkFilterStatus() {
+            const direction = document.querySelector('[name=filter_direction]')?.value || '';
             const status = document.querySelector('[name=filter_status]')?.value || '';
             const year = document.querySelector('[name=year]')?.value || '';
             const employment = document.querySelector('[name=filter_employment_status]')?.value || '';
-            this.isFilterActive = (status !== '' || year !== '' || employment !== '');
+            this.isFilterActive = (direction !== '' || status !== '' || year !== '' || employment !== '');
         }
     }"
     @htmx:after-request.document="checkFilterStatus()">
@@ -57,7 +58,7 @@
                     <i data-lucide="arrow-right-left" class="size-5 text-primary"></i>
                 </div>
                 <div>
-                    <h2 class="text-lg sm:text-xl font-bold text-foreground">Daftar Pegawai Non-Aktif</h2>
+                    <h2 class="text-lg sm:text-xl font-bold text-foreground">Riwayat Mutasi Masuk & Keluar</h2>
                     <p class="text-xs sm:text-sm text-secondary mt-1 sm:mt-0.5 leading-relaxed">Menampilkan data 1 tahun terakhir. Gunakan pencarian dan filter untuk merampingkan data.</p>
                 </div>
             </div>
@@ -125,6 +126,7 @@
 
     @include('pages.admin.career.transfers.partials._filter-modal', [
     'year' => $year ?? '',
+    'filterDirection' => $filterDirection ?? '',
     'filterStatus' => $filterStatus ?? '',
     'filterEmploymentStatus' => $filterEmploymentStatus ?? '',
     'yearOptions' => $yearOptions ?? [],

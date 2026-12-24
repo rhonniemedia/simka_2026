@@ -21,6 +21,12 @@ $statusEffectiveDateValue = $staff?->status_effective_date ? \Carbon\Carbon::par
 $priorDateValue = $staff?->prior_service_period_effective_date ? \Carbon\Carbon::parse($staff->prior_service_period_effective_date)->format('Y-m-d') : '';
 $priorServiceValue = (string) old('prior_service_period', $staff->prior_service_period ?? '0');
 
+// Jenis masuk hanya diisi saat menambah pegawai (termasuk melanjutkan draft).
+$transferIn = $isDraft
+? $staff->statusHistories()->where('from_status', 'active')->where('to_status', 'active')->first()
+: null;
+$entryType = $transferIn ? 'transfer' : 'new';
+
 // Definisi Step untuk Stepper
 $steps = [
 1 => ['label' => 'Pribadi', 'icon' => 'user'],
@@ -42,6 +48,8 @@ $formConfig = [
 'updateUrl' => route('admin.personnel.data.update-step', ['id' => '__ID__']),
 'discardUrl' => $isDraft ? route('admin.personnel.data.discard-draft', ['id' => $staff->id]) : null,
 'createUrl' => route('admin.personnel.data.create'),
+// Data baru/draft selalu mengisi masa kerja; saat edit harus dicentang dulu.
+'changePrior' => !$isEdit,
 'priorServiceStatusIds' => $employmentOptions->where('has_prior_service', true)->pluck('id')->map(fn($id) => (string) $id)->values()->all(),
 'employmentId' => (string) old('employment_id', $staff->employment_id ?? ''),
 'nip' => (string) old('nip', $vault->nip ?? ''),
@@ -159,7 +167,7 @@ $err = fn(string $field) => new \Illuminate\Support\HtmlString(
                         this.validateField(f, String(fd.get(f) || '').trim());
                         if (this.errors[f]) ok = false;
                     });
-                    if (step === 2 && !this.fromNip) {
+                    if (step === 2 && this.changePrior && !this.fromNip) {
                         const years = Number(this.prior.years || 0);
                         const months = Number(this.prior.months || 0);
                         let msg = '';
@@ -407,6 +415,7 @@ $err = fn(string $field) => new \Illuminate\Support\HtmlString(
                             <label class="block text-sm font-medium text-foreground mb-1.5">Nama Lengkap <span class="text-error">*</span></label>
                             <input type="text" name="name" value="{{ old('name', $staff->name ?? '') }}" required placeholder="Nama lengkap tanpa gelar" class="w-full rounded-xl border border-border px-3.5 py-2.5 text-sm focus:ring-2 focus:ring-primary/20 focus:border-primary">
                             {{ $err('name') }}
+                            <p class="text-[11px] text-secondary mt-1.5 leading-relaxed">Tulis nama lengkap sesuai KTP, <strong>tanpa gelar</strong> depan maupun belakang (mis. Dr., Drs., H., S.Pd., M.Kom.). Contoh: tulis “Budi Santoso”, bukan “Drs. Budi Santoso, M.Pd.”.</p>
                         </div>
                         <div>
                             <label class="block text-sm font-medium text-foreground mb-1.5">Jenis Kelamin <span class="text-error">*</span></label>
@@ -443,6 +452,7 @@ $err = fn(string $field) => new \Illuminate\Support\HtmlString(
                             <label class="block text-sm font-medium text-foreground mb-1.5">Status Kawin & Tanggungan</label>
                             <x-ui.select name="marital_dependents" :options="[['value' => '1', 'label' => 'Kawin dengan tanggungan'], ['value' => '0', 'label' => 'Kawin/Belum tanpa tanggungan']]" :value="old('marital_dependents', $staff->marital_dependents ?? '')" placeholder="-- Pilih Status --" />
                             {{ $err('marital_dependents') }}
+                            <p class="text-[11px] text-secondary mt-1.5 leading-relaxed">Status Kawin &amp; Tanggungan hanya untuk <strong>PNS</strong> dan <strong>PPPK Penuh Waktu</strong>.</p>
                         </div>
                     </div>
 
@@ -501,55 +511,100 @@ $err = fn(string $field) => new \Illuminate\Support\HtmlString(
                             {{ $err('concentration_id') }}
                         </div>
 
-                        {{-- CARD KHUSUS: PENINJAUAN MASA KERJA (state-nya ada di x-data form: prior.*) --}}
-                        <div class="md:col-span-2 mt-1 p-4 rounded-xl border border-indigo-200 bg-indigo-50/50 shadow-sm grid grid-cols-1 md:grid-cols-2 gap-4">
-                            <div class="md:col-span-2 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                                <div class="flex items-start gap-2.5 min-w-0">
-                                    <div class="size-6 rounded-lg bg-indigo-100 text-indigo-700 flex items-center justify-center shrink-0 mt-0.5">
-                                        <i data-lucide="history" class="size-3.5"></i>
-                                    </div>
-                                    <div class="min-w-0">
-                                        <h4 class="text-xs font-bold uppercase tracking-wider text-indigo-950">Peninjauan Masa Kerja <span class="text-error">*</span></h4>
-                                        <p class="text-[11px] font-medium text-indigo-800/80 mt-0.5 leading-snug">
-                                            Pilih “Ya” jika ada masa kerja sebelumnya yang diakui.
-                                        </p>
-                                    </div>
-                                </div>
-                                <div class="w-full sm:w-56 shrink-0" @change="prior.enabled = $event.target.value === '1'">
-                                    <x-ui.select name="prior_service_period" :options="[['value' => '0', 'label' => 'Tidak'], ['value' => '1', 'label' => 'Ya']]" :value="$priorServiceValue" required placeholder="-- Pilih --" />
-                                    {{ $err('prior_service_period') }}
-                                </div>
+                        @if (!$isEdit)
+                        <div class="md:col-span-2 grid grid-cols-1 md:grid-cols-2 gap-4" x-data="{ entryType: '{{ $entryType }}' }">
+                            <div class="md:col-span-2" @change="entryType = $event.target.value">
+                                <label class="block text-sm font-medium text-foreground mb-1.5">Jenis Masuk <span class="text-error">*</span></label>
+                                <x-ui.select name="entry_type" :options="[['value' => 'new', 'label' => 'Pegawai baru'], ['value' => 'transfer', 'label' => 'Pindahan (mutasi masuk)']]" :value="$entryType" />
+                                {{ $err('entry_type') }}
                             </div>
-                            <div x-show="employmentId && !fromNip" x-cloak class="md:col-span-2 grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t border-indigo-200/60">
+                            <div x-show="entryType === 'transfer'" x-cloak class="md:col-span-2 grid grid-cols-1 md:grid-cols-2 gap-4">
                                 <div>
-                                    <label class="block text-xs font-semibold text-indigo-950 mb-1.5">TMT Pangkat Terakhir</label>
-                                    <input type="date" name="last_rank_effective_date" x-model="prior.lastRank" placeholder="YYYY-MM-DD" class="w-full rounded-xl border border-indigo-300 bg-white px-3.5 py-2.5 text-sm focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 shadow-sm text-foreground">
+                                    <label class="block text-sm font-medium text-foreground mb-1.5">Nomor SK Pindah <span class="text-error">*</span></label>
+                                    <input type="text" name="transfer_decree_number" value="{{ $transferIn?->decree_number }}" class="w-full rounded-xl border border-border px-3.5 py-2.5 text-sm focus:ring-2 focus:ring-primary/20 focus:border-primary">
+                                    {{ $err('transfer_decree_number') }}
                                 </div>
                                 <div>
-                                    <label class="block text-xs font-semibold text-indigo-950 mb-1.5">Masa Kerja (Dikurangkan)</label>
-                                    <div class="grid grid-cols-2 gap-3">
-                                        <div>
-                                            <input type="number" min="0" name="service_period_years" x-model="prior.years" placeholder="0" class="w-full rounded-xl border border-indigo-300 bg-white px-3.5 py-2.5 text-sm focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 shadow-sm text-foreground">
-                                            <span class="block text-[11px] font-medium text-indigo-900/80 mt-1">Tahun</span>
-                                        </div>
-                                        <div>
-                                            <input type="number" min="0" max="11" name="service_period_months" x-model="prior.months" placeholder="0" class="w-full rounded-xl border border-indigo-300 bg-white px-3.5 py-2.5 text-sm focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 shadow-sm text-foreground">
-                                            <span class="block text-[11px] font-medium text-indigo-900/80 mt-1">Bulan</span>
-                                        </div>
-                                    </div>
+                                    <label class="block text-sm font-medium text-foreground mb-1.5">Tanggal SK Pindah <span class="text-error">*</span></label>
+                                    <input type="date" name="transfer_decree_date" value="{{ $transferIn?->decree_date?->format('Y-m-d') }}" class="w-full rounded-xl border border-border px-3.5 py-2.5 text-sm focus:ring-2 focus:ring-primary/20 focus:border-primary">
+                                    {{ $err('transfer_decree_date') }}
                                 </div>
-                            </div>
-                            <div class="md:col-span-2">
-                                <p x-show="priorDate" x-cloak class="text-[11px] font-medium text-indigo-900/80">
-                                    TMT masa kerja yang akan disimpan: <span class="font-bold" x-text="priorDate"></span>
-                                </p>
-                                <p x-show="fromNip && !priorDate" x-cloak class="text-[11px] font-medium text-indigo-900/80">
-                                    Isi NIP 18 digit untuk menentukan TMT masa kerja.
-                                </p>
-                                {{ $err('prior_service_period_effective_date') }}
+                                <div class="md:col-span-2">
+                                    <label class="block text-sm font-medium text-foreground mb-1.5">Instansi Asal <span class="text-error">*</span></label>
+                                    <input type="text" name="transfer_origin" value="{{ \Illuminate\Support\Str::after((string) $transferIn?->note, 'Pindahan dari ') }}" class="w-full rounded-xl border border-border px-3.5 py-2.5 text-sm focus:ring-2 focus:ring-primary/20 focus:border-primary">
+                                    {{ $err('transfer_origin') }}
+                                </div>
+                                <p class="md:col-span-2 text-[11px] text-secondary">TMT memakai Tanggal Masuk / TMT Status. Berkas SK dapat diunggah lewat menu Mutasi.</p>
                             </div>
                         </div>
-                        <input type="hidden" name="prior_service_period_effective_date" :value="priorDate">
+                        @endif
+
+                        {{-- CARD KHUSUS: PENINJAUAN MASA KERJA (state-nya ada di x-data form: prior.*) --}}
+                        <div class="md:col-span-2 mt-1 p-4 rounded-xl border border-indigo-200 bg-indigo-50/50 shadow-sm grid grid-cols-1 md:grid-cols-2 gap-4">
+                            @if ($isEdit)
+                            <div class="md:col-span-2">
+                                <label class="flex items-start gap-2.5 cursor-pointer">
+                                    <input type="checkbox" name="change_prior_service" value="1" x-model="changePrior" class="mt-0.5 size-4 rounded border-indigo-300">
+                                    <span>
+                                        <span class="block text-sm font-semibold text-indigo-950">Ubah TMT masa kerja</span>
+                                        <span class="block text-[11px] text-indigo-800/80">Tersimpan saat ini: {{ $priorDateValue ?: 'belum diisi' }}. Jika tidak dicentang, data masa kerja tidak diubah.</span>
+                                    </span>
+                                </label>
+                                <div x-show="changePrior" x-cloak role="alert" class="mt-3 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-3 text-xs text-amber-900">
+                                    <p class="font-bold">Hati-hati mengubah bagian ini</p>
+                                    <p class="mt-0.5">TMT masa kerja memengaruhi perhitungan masa kerja dan jadwal gaji berkala. Untuk PNS/CPNS tanpa peninjauan, nilainya dihitung ulang dari NIP. Periksa tanggal yang akan disimpan sebelum menekan Selanjutnya.</p>
+                                </div>
+                            </div>
+                            @endif
+                            <div x-show="changePrior" class="md:col-span-2 grid grid-cols-1 md:grid-cols-2 gap-4">
+                                <div class="md:col-span-2 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                                    <div class="flex items-start gap-2.5 min-w-0">
+                                        <div class="size-6 rounded-lg bg-indigo-100 text-indigo-700 flex items-center justify-center shrink-0 mt-0.5">
+                                            <i data-lucide="history" class="size-3.5"></i>
+                                        </div>
+                                        <div class="min-w-0">
+                                            <h4 class="text-xs font-bold uppercase tracking-wider text-indigo-950">Peninjauan Masa Kerja <span class="text-error">*</span></h4>
+                                            <p class="text-[11px] font-medium text-indigo-800/80 mt-0.5 leading-snug">
+                                                Pilih “Ya” jika ada masa kerja sebelumnya yang diakui.
+                                            </p>
+                                        </div>
+                                    </div>
+                                    <div class="w-full sm:w-56 shrink-0" @change="prior.enabled = $event.target.value === '1'">
+                                        <x-ui.select name="prior_service_period" :options="[['value' => '0', 'label' => 'Tidak'], ['value' => '1', 'label' => 'Ya']]" :value="$priorServiceValue" required placeholder="-- Pilih --" />
+                                        {{ $err('prior_service_period') }}
+                                    </div>
+                                </div>
+                                <div x-show="employmentId && !fromNip" x-cloak class="md:col-span-2 grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t border-indigo-200/60">
+                                    <div>
+                                        <label class="block text-xs font-semibold text-indigo-950 mb-1.5">TMT Pangkat Terakhir</label>
+                                        <input type="date" name="last_rank_effective_date" x-model="prior.lastRank" placeholder="YYYY-MM-DD" class="w-full rounded-xl border border-indigo-300 bg-white px-3.5 py-2.5 text-sm focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 shadow-sm text-foreground">
+                                    </div>
+                                    <div>
+                                        <label class="block text-xs font-semibold text-indigo-950 mb-1.5">Masa Kerja (Dikurangkan)</label>
+                                        <div class="grid grid-cols-2 gap-3">
+                                            <div>
+                                                <input type="number" min="0" name="service_period_years" x-model="prior.years" placeholder="0" class="w-full rounded-xl border border-indigo-300 bg-white px-3.5 py-2.5 text-sm focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 shadow-sm text-foreground">
+                                                <span class="block text-[11px] font-medium text-indigo-900/80 mt-1">Tahun</span>
+                                            </div>
+                                            <div>
+                                                <input type="number" min="0" max="11" name="service_period_months" x-model="prior.months" placeholder="0" class="w-full rounded-xl border border-indigo-300 bg-white px-3.5 py-2.5 text-sm focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 shadow-sm text-foreground">
+                                                <span class="block text-[11px] font-medium text-indigo-900/80 mt-1">Bulan</span>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                                <div class="md:col-span-2">
+                                    <p x-show="priorDate" x-cloak class="text-[11px] font-medium text-indigo-900/80">
+                                        TMT masa kerja yang akan disimpan: <span class="font-bold" x-text="priorDate"></span>
+                                    </p>
+                                    <p x-show="fromNip && !priorDate" x-cloak class="text-[11px] font-medium text-indigo-900/80">
+                                        Isi NIP 18 digit untuk menentukan TMT masa kerja.
+                                    </p>
+                                    {{ $err('prior_service_period_effective_date') }}
+                                </div>
+                            </div>
+                        </div>
+                        <input type="hidden" name="prior_service_period_effective_date" :value="priorDate" :disabled="!changePrior">
                     </div>
 
                     {{-- ============================================================ --}}

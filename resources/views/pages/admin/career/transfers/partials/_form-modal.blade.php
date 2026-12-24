@@ -208,8 +208,8 @@ $errorClass = 'text-[11px] text-error mt-1.5 font-medium';
                         @change="fileError = ''; errors.file = null; const f = $event.target.files[0]; if (f && f.type !== 'application/pdf') { fileError = 'Format berkas harus PDF.'; $event.target.value = ''; } else if (f && f.size > 1048576) { fileError = 'Ukuran berkas maksimal 1 MB.'; $event.target.value = ''; }"
                         class="w-full rounded-xl border border-border px-3.5 py-2 text-sm bg-white file:mr-3 file:rounded-lg file:border-0 file:bg-primary/10 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-primary hover:file:bg-primary/15 cursor-pointer">
                     <p class="text-[11px] text-secondary mt-1.5">
-                        @if ($isReaktivasi)
-                        Jenis berkas: SK Reaktivasi.
+                        @if ($isReaktivasi || ($isEdit && $history->to_status === 'active'))
+                        Jenis berkas: {{ $isEdit && $history->from_status === 'active' ? 'SK Mutasi' : 'SK Reaktivasi' }}.
                         @else
                         Jenis berkas mengikuti Status Tujuan: Pindah = SK Mutasi, Mengundurkan Diri = SK Pengunduran Diri, Diberhentikan = SK Pemberhentian, Meninggal Dunia = Surat Kematian.
                         @endif

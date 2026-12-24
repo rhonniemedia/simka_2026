@@ -80,6 +80,13 @@ $verificationOptions = [
 
             <div x-data="{ showUI: false }" x-init="setTimeout(() => showUI = true, 50)" class="block p-4 sm:p-7 overflow-y-auto max-h-[calc(100vh-10rem)] sm:max-h-[70vh]">
 
+                @if ($staff->gradeHistories->isEmpty())
+                <div role="alert" class="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+                    <p class="font-semibold">Kepangkatan belum diinput</p>
+                    <p class="mt-0.5">Data berkala tetap bisa disimpan, tetapi berkala berikutnya baru dihitung setelah riwayat kepangkatan diisi.</p>
+                </div>
+                @endif
+
                 @if ($errors->any())
                 <div class="md:col-span-2 mb-4 rounded-xl border border-error/30 bg-error/5 px-4 py-3 flex items-start gap-2.5">
                     <i data-lucide="alert-triangle" class="size-4 text-error shrink-0 mt-0.5"></i>

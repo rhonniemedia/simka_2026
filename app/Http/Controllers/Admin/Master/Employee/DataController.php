@@ -7,6 +7,7 @@ use App\Enums\Staff\Religion;
 use App\Http\Controllers\Controller;
 use App\Models\CoreConcentration;
 use App\Models\Data;
+use App\Models\StaffStatusHistory;
 use App\Models\EmploymentStatus;
 use App\Models\PersonnelType;
 use App\Models\Position;
@@ -419,7 +420,10 @@ class DataController extends Controller
                 }
             }
 
-            $validated = $this->validateStep($request, $step, $staff->id);
+            // Saat edit, masa kerja hanya disentuh jika editor mencentang opsi ubah.
+            $keepPriorService = ! $wasDraft && ! $request->boolean('change_prior_service');
+
+            $validated = $this->validateStep($request, $step, $staff->id, $keepPriorService);
         } catch (ValidationException $e) {
             return $this->validationErrorResponse($e);
         }
@@ -428,6 +432,11 @@ class DataController extends Controller
 
         DB::transaction(function () use ($staff, $step, $validated, $isFinalStep, $userId) {
             $staffData = $this->staffAttributesFor($step, $validated);
+            $syncEntry = $step === 2 && $staff->is_draft && isset($validated['entry_type']);
+            // Dihapus sebelum update: event model memulihkan TMT lama saat riwayat dihapus.
+            if ($syncEntry && $validated['entry_type'] === 'new') {
+                $this->transferInHistory($staff)?->delete();
+            }
             // TMT pegawai non-aktif tidak boleh diubah dari form ini (lihat riwayat status)
             if ($staff->isStatusLocked()) {
                 unset($staffData['status_effective_date']);
@@ -445,6 +454,16 @@ class DataController extends Controller
                     $staff->vault->update($vaultData + ['updated_by' => $userId]);
                 } else {
                     $staff->vault()->create($vaultData + ['created_by' => $userId, 'updated_by' => $userId]);
+                }
+            }
+
+            if ($syncEntry && $validated['entry_type'] === 'transfer') {
+                $this->saveTransferIn($staff, $validated, $userId);
+            } elseif ($step === 2 && ! $staff->is_draft && ! $staff->isStatusLocked()) {
+                // TMT diubah lewat edit data: riwayat pindahan ikut disesuaikan.
+                $history = $this->transferInHistory($staff);
+                if ($history && $staff->statusHistories()->count() === 1) {
+                    $history->update(['effective_date' => $validated['status_effective_date'], 'updated_by' => $userId]);
                 }
             }
 
@@ -570,6 +589,31 @@ class DataController extends Controller
     |--------------------------------------------------------------------
     */
 
+    /** Riwayat "masuk sebagai pindahan": satu-satunya perubahan dari aktif ke aktif. */
+    private function transferInHistory(Data $staff): ?StaffStatusHistory
+    {
+        return $staff->statusHistories()
+            ->where('from_status', 'active')
+            ->where('to_status', 'active')
+            ->first();
+    }
+
+    private function saveTransferIn(Data $staff, array $validated, $userId): void
+    {
+        $history = $this->transferInHistory($staff)
+            ?? new StaffStatusHistory(['staff_id' => $staff->id, 'created_by' => $userId]);
+
+        $history->fill([
+            'from_status'    => 'active',
+            'to_status'      => 'active',
+            'decree_number'  => $validated['transfer_decree_number'],
+            'decree_date'    => $validated['transfer_decree_date'],
+            'effective_date' => $validated['status_effective_date'],
+            'note'           => 'Pindahan dari ' . $validated['transfer_origin'],
+            'updated_by'     => $userId,
+        ])->save();
+    }
+
     private function resolveStep(Request $request): int
     {
         $step = (int) $request->input('step');
@@ -581,16 +625,23 @@ class DataController extends Controller
         return $step;
     }
 
-    private function validateStep(Request $request, int $step, ?string $ignoreStaffId = null): array
+    private function validateStep(Request $request, int $step, ?string $ignoreStaffId = null, bool $keepPriorService = false): array
     {
+        $rules = $this->stepRules($step, $ignoreStaffId);
+        if ($keepPriorService) {
+            unset($rules['prior_service_period'], $rules['prior_service_period_effective_date']);
+        }
+
         $validated = \Illuminate\Support\Facades\Validator::make(
             $request->all(),
-            $this->stepRules($step, $ignoreStaffId),
+            $rules,
             $this->validationMessages(),
             $this->validationAttributes()
         )->validate();
 
-        return $step === 2 ? $this->resolveServiceStartDate($validated) : $validated;
+        return $step === 2 && ! $keepPriorService
+            ? $this->resolveServiceStartDate($validated)
+            : $validated;
     }
 
     /**
@@ -656,6 +707,10 @@ class DataController extends Controller
                 'status_effective_date'               => ['required', 'date'],
                 'prior_service_period'                => ['required', Rule::in(['0', '1'])],
                 'prior_service_period_effective_date' => ['nullable', 'date'],
+                'entry_type'                          => ['nullable', Rule::in(['new', 'transfer'])],
+                'transfer_decree_number'              => ['nullable', 'required_if:entry_type,transfer', 'string', 'max:255'],
+                'transfer_decree_date'                => ['nullable', 'required_if:entry_type,transfer', 'date'],
+                'transfer_origin'                     => ['nullable', 'required_if:entry_type,transfer', 'string', 'max:255'],
             ],
 
             3 => [
@@ -712,6 +767,7 @@ class DataController extends Controller
     private function validationMessages(): array
     {
         return [
+            'required_if' => ':attribute wajib diisi untuk pegawai pindahan.',
             'required'     => ':attribute wajib diisi.',
             'string'       => ':attribute harus berupa teks.',
             'max.string'   => ':attribute maksimal :max karakter.',
@@ -750,6 +806,10 @@ class DataController extends Controller
             'nip'                                 => 'NIP',
             'nuptk'                               => 'NUPTK',
             'status_effective_date'               => 'Tanggal masuk / TMT status',
+            'entry_type'                          => 'Jenis masuk',
+            'transfer_decree_number'              => 'Nomor SK pindah',
+            'transfer_decree_date'                => 'Tanggal SK pindah',
+            'transfer_origin'                     => 'Instansi asal',
             'prior_service_period'                => 'Peninjauan masa kerja',
             'prior_service_period_effective_date' => 'TMT masa kerja',
             'phone_number'                        => 'Nomor telepon',

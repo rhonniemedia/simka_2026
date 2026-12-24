@@ -64,11 +64,7 @@ class SalariesHistoryController extends Controller
             }
 
             if ($filterYear !== '') {
-                $nextYear = $h->effective_date
-                    ? (string) Carbon::parse($h->effective_date)->addYears(2)->year
-                    : null;
-
-                if ($nextYear !== $filterYear) {
+                if ($this->nextYear($h) !== $filterYear) {
                     return false;
                 }
             }
@@ -112,7 +108,7 @@ class SalariesHistoryController extends Controller
             ->get(['id', 'name']);
 
         $yearOptions = $allItems
-            ->map(fn($h) => $h->effective_date ? Carbon::parse($h->effective_date)->addYears(2)->year : null)
+            ->map(fn($h) => $this->nextYear($h))
             ->filter()
             ->unique()
             ->sortDesc()
@@ -278,10 +274,7 @@ class SalariesHistoryController extends Controller
         $items = $this->buildPeriodicRows();
 
         if ($year !== null) {
-            $items = $items->filter(function (PeriodicSalaryHistory $h) use ($year) {
-                return $h->effective_date
-                    && (string) Carbon::parse($h->effective_date)->addYears(2)->year === $year;
-            })->values();
+            $items = $items->filter(fn(PeriodicSalaryHistory $h) => $this->nextYear($h) === $year)->values();
         }
 
         $rows = $items->map(function (PeriodicSalaryHistory $h) {
@@ -441,6 +434,14 @@ class SalariesHistoryController extends Controller
             $page,
             ['path' => $request->url()]
         ))->withQueryString();
+    }
+
+    /** Tahun TMT berkala berikutnya; null jika berkala berikutnya tidak ada. */
+    private function nextYear(PeriodicSalaryHistory $history): ?string
+    {
+        return $history->tmt_berikut
+            ? (string) Carbon::parse($history->tmt_berikut)->year
+            : null;
     }
 
     private function indonesianDate($value): string

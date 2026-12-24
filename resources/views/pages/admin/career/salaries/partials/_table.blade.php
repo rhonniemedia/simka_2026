@@ -86,10 +86,14 @@
 
                     {{-- Kolom 3: Berkala Berikutnya --}}
                     <td class="px-5 py-4 min-w-[160px]">
+                        @if ($warning = $r->nextSalaryWarning())
+                        <span class="inline-block px-2 py-1 rounded-lg border border-amber-200 bg-amber-50 text-xs font-medium text-amber-800">{{ $warning }}</span>
+                        @else
                         <div class="text-sm font-medium text-foreground whitespace-nowrap">{{ $tmtBerikut }}</div>
                         <div class="text-xs text-secondary whitespace-nowrap mt-1">
                             Tahun ke. <span class="font-semibold">{{ $r->tahun_ke_berikut ?? '-' }}</span>
                         </div>
+                        @endif
                     </td>
 
                     {{-- Kolom 4: Dokumen --}}
@@ -199,8 +203,12 @@
                         Estimasi Berikutnya
                     </p>
                     <div class="text-right min-w-0 flex-1">
+                        @if ($warning = $r->nextSalaryWarning())
+                        <span class="inline-block px-2 py-1 rounded-lg border border-amber-200 bg-amber-50 font-medium text-amber-800">{{ $warning }}</span>
+                        @else
                         <p class="font-medium text-foreground truncate">{{ $tmtBerikut }}</p>
                         <p class="text-secondary truncate mt-0.5">Tahun ke. <span class="font-medium">{{ $r->tahun_ke_berikut ?? '-' }}</span></p>
+                        @endif
                     </div>
                 </div>
             </div>

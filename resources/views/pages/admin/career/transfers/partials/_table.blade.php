@@ -6,6 +6,7 @@
 
     @php
     $statusBadge = [
+    'active' => ['bg' => 'bg-emerald-100', 'text' => 'text-emerald-700', 'dot' => 'bg-emerald-500'],
     'transferred' => ['bg' => 'bg-blue-100', 'text' => 'text-blue-700', 'dot' => 'bg-blue-500'],
     'resigned' => ['bg' => 'bg-amber-100', 'text' => 'text-amber-700', 'dot' => 'bg-amber-500'],
     'retired' => ['bg' => 'bg-violet-100', 'text' => 'text-violet-700', 'dot' => 'bg-violet-500'],
@@ -38,15 +39,17 @@
                 </tr>
             </thead>
             <tbody class="divide-y divide-border border-b border-border">
-                @forelse ($staffList as $staff)
+                @forelse ($staffList as $row)
                 @php
-                $badge = $statusBadge[$staff->status] ?? ['bg' => 'bg-slate-100', 'text' => 'text-secondary', 'dot' => 'bg-slate-400'];
-                $docs = $staff->latestStatusDocuments ?? collect();
+                $staff = $row->staff;
+                $statusLabel = ($row->to_status === 'active' ? ($row->from_status === 'active' ? 'Masuk: Pindahan' : 'Masuk: Reaktivasi') : 'Keluar: ' . (\App\Http\Controllers\Admin\Career\TransferController::STATUS_LABELS[$row->to_status] ?? $row->to_status));
+                $badge = $statusBadge[$row->to_status] ?? ['bg' => 'bg-slate-100', 'text' => 'text-secondary', 'dot' => 'bg-slate-400'];
+                $docs = $row->documents;
                 $sk = $docs->first();
-                // Pensiun diubah lewat menu Pensiun.
-                $canEdit = $staff->status !== 'retired';
+                // Hanya riwayat terakhir pegawai yang bisa diubah.
+                $canEdit = $row->is_editable;
                 @endphp
-                <tr id="row-staff-transfer-{{ $staff->id }}" class="group transition-colors hover:bg-muted/40">
+                <tr id="row-staff-transfer-{{ $row->id }}" class="group transition-colors hover:bg-muted/40">
                     {{-- Kolom 1: Pegawai --}}
                     <td class="px-5 py-4 min-w-[220px]">
                         <div class="flex items-center gap-3">
@@ -70,8 +73,8 @@
                             <i data-lucide="file-x" class="size-4 mt-0.5 text-amber-500 shrink-0" title="SK belum diunggah"></i>
                             @endif
 
-                            @if (filled($staff->latest_decree_number))
-                            <p class="text-sm font-semibold text-foreground leading-snug break-words">{{ $staff->latest_decree_number }}</p>
+                            @if (filled($row->decree_number))
+                            <p class="text-sm font-semibold text-foreground leading-snug break-words">{{ $row->decree_number }}</p>
                             @else
                             <p class="text-sm italic text-secondary/60 leading-snug">Nomor SK belum diisi</p>
                             @endif
@@ -80,7 +83,7 @@
                         {{-- Status: teks berwarna dengan titik, tanpa badge --}}
                         <p class="mt-1.5 pl-6 flex items-center gap-2 text-xs font-semibold {{ $badge['text'] }}">
                             <span class="size-2 rounded-full {{ $badge['dot'] }}"></span>
-                            {{ \App\Http\Controllers\Admin\Career\TransferController::STATUS_LABELS[$staff->status] ?? $staff->status }}
+                            {{ $statusLabel }}
                         </p>
                     </td>
 
@@ -88,10 +91,10 @@
                     <td class="px-5 py-4 min-w-[200px]">
                         <div class="flex items-center gap-1.5 text-sm font-medium text-foreground whitespace-nowrap">
                             <i data-lucide="calendar-check-2" class="size-3.5 text-secondary/50"></i>
-                            TMT. {{ $staff->status_effective_date ? \Carbon\Carbon::parse($staff->status_effective_date)->translatedFormat('d F Y') : '-' }}
+                            TMT. {{ $row->effective_date ? \Carbon\Carbon::parse($row->effective_date)->translatedFormat('d F Y') : '-' }}
                         </div>
-                        @if ($staff->latest_note)
-                        <p class="text-xs text-secondary mt-1 line-clamp-2 pl-5">{{ $staff->latest_note }}</p>
+                        @if ($row->note)
+                        <p class="text-xs text-secondary mt-1 line-clamp-2 pl-5">{{ $row->note }}</p>
                         @endif
                     </td>
 
@@ -153,7 +156,7 @@
                                     <i data-lucide="file-pen-line" class="size-4 text-secondary pointer-events-none"></i> Edit Data
                                 </button>
                                 @else
-                                <button type="button" disabled aria-disabled="true" title="Data pensiun diubah lewat menu Pensiun"
+                                <button type="button" disabled aria-disabled="true" title="Hanya riwayat terakhir pegawai yang bisa diubah"
                                     class="flex items-center gap-2 mx-2 px-3 py-2 rounded-lg text-sm text-foreground opacity-40 cursor-not-allowed text-left">
                                     <i data-lucide="file-pen-line" class="size-4 text-secondary pointer-events-none"></i> Edit Data
                                 </button>
@@ -186,14 +189,16 @@
 
     {{-- ============ 2. MOBILE CARD (di bawah lg) ============ --}}
     <div class="lg:hidden divide-y divide-border border-y border-border -mx-5 mt-2 mb-4">
-        @forelse ($staffList as $staff)
+        @forelse ($staffList as $row)
         @php
-        $badge = $statusBadge[$staff->status] ?? ['bg' => 'bg-slate-100', 'text' => 'text-secondary', 'dot' => 'bg-slate-400'];
-        $docs = $staff->latestStatusDocuments ?? collect();
+        $staff = $row->staff;
+        $statusLabel = ($row->to_status === 'active' ? ($row->from_status === 'active' ? 'Masuk: Pindahan' : 'Masuk: Reaktivasi') : 'Keluar: ' . (\App\Http\Controllers\Admin\Career\TransferController::STATUS_LABELS[$row->to_status] ?? $row->to_status));
+        $badge = $statusBadge[$row->to_status] ?? ['bg' => 'bg-slate-100', 'text' => 'text-secondary', 'dot' => 'bg-slate-400'];
+        $docs = $row->documents;
         $sk = $docs->first();
-        $canEdit = $staff->status !== 'retired';
+        $canEdit = $row->is_editable;
         @endphp
-        <div id="card-staff-transfer-{{ $staff->id }}" class="px-5 py-4 active:bg-muted/40 transition-colors">
+        <div id="card-staff-transfer-{{ $row->id }}" class="px-5 py-4 active:bg-muted/40 transition-colors">
             <div class="flex items-start gap-3">
                 <div class="shrink-0">
                     <x-ui.avatar :name="$staff->name" :gender="$staff->gender" />
@@ -204,7 +209,7 @@
                 </div>
                 <span class="shrink-0 inline-flex items-center gap-1.5 rounded-full {{ $badge['bg'] }} {{ $badge['text'] }} px-2.5 py-1 text-[11px] font-semibold">
                     <span class="size-1.5 rounded-full {{ $badge['dot'] }}"></span>
-                    {{ \App\Http\Controllers\Admin\Career\TransferController::STATUS_LABELS[$staff->status] ?? $staff->status }}
+                    {{ $statusLabel }}
                 </span>
             </div>
 
@@ -220,7 +225,7 @@
                         Nomor SK
                     </p>
                     <div class="text-right min-w-0 flex-1">
-                        <p class="font-medium text-foreground truncate">{{ $staff->latest_decree_number ?? '-' }}</p>
+                        <p class="font-medium text-foreground truncate">{{ $row->decree_number ?? '-' }}</p>
                     </div>
                 </div>
 
@@ -232,10 +237,10 @@
                     </p>
                     <div class="text-right min-w-0 flex-1">
                         <p class="font-medium text-foreground truncate">
-                            {{ $staff->status_effective_date ? \Carbon\Carbon::parse($staff->status_effective_date)->translatedFormat('d F Y') : '-' }}
+                            {{ $row->effective_date ? \Carbon\Carbon::parse($row->effective_date)->translatedFormat('d F Y') : '-' }}
                         </p>
-                        @if ($staff->latest_note)
-                        <p class="text-secondary truncate mt-0.5">{{ $staff->latest_note }}</p>
+                        @if ($row->note)
+                        <p class="text-secondary truncate mt-0.5">{{ $row->note }}</p>
                         @endif
                     </div>
                 </div>
@@ -269,7 +274,7 @@
                     Edit
                 </button>
                 @else
-                <button type="button" disabled aria-disabled="true" title="Data pensiun diubah lewat menu Pensiun"
+                <button type="button" disabled aria-disabled="true" title="Hanya riwayat terakhir pegawai yang bisa diubah"
                     class="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-border bg-white text-xs font-medium text-secondary opacity-40 cursor-not-allowed">
                     <i data-lucide="file-pen-line" class="size-3.5"></i>
                     Edit

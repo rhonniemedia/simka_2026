@@ -21,10 +21,6 @@ use Illuminate\Validation\ValidationException;
 
 class FamilyController extends Controller
 {
-    /**
-     * Kategori berkas akta menurut jenis hubungan (kolom `code` di
-     * staff_document_categories). Hubungan 'other' tidak punya kategori berkas.
-     */
     private const AKTA_CATEGORY = [
         'husband' => 'akta_nikah',
         'wife'    => 'akta_nikah',
@@ -34,24 +30,17 @@ class FamilyController extends Controller
     public function index(Request $request)
     {
         $search = $request->search;
-
-        // Disesuaikan dengan value pada method show (husband, wife)
         $spouseRelations = ['husband', 'wife'];
 
         $query = Staff::completed()
             ->active()
             ->with(['familyRelations' => function ($qRelation) use ($spouseRelations) {
-                // Memastikan data diambil dari relasi familyMember
                 $qRelation->whereIn('relationship', $spouseRelations)->with('familyMember');
             }])
-            // Pencarian dibungkus satu grup supaya OR di dalamnya
-            // tidak "bocor" dan melewati filter completed/active.
             ->when($search, function ($q) use ($search, $spouseRelations) {
                 $q->where(function ($w) use ($search, $spouseRelations) {
                     $w->where('name', 'like', "%{$search}%")
                         ->orWhereHas('familyRelations', function ($qRelation) use ($search, $spouseRelations) {
-                            // Penting: filter relationship DAN nama
-                            // familyMember harus dicek pada baris relasi yang SAMA
                             $qRelation->whereIn('relationship', $spouseRelations)
                                 ->whereHas('familyMember', function ($qMember) use ($search) {
                                     $qMember->where('name', 'like', "%{$search}%");
@@ -59,7 +48,7 @@ class FamilyController extends Controller
                         });
                 });
             })
-            ->latest();
+            ->orderBy('name', 'asc');
 
         $staffs = $query->paginate(10)->withQueryString();
 
@@ -75,13 +64,15 @@ class FamilyController extends Controller
         $staff = Data::completed()->active()->with(['vault', 'employmentStatus'])->findOrFail($id);
 
         $families = $staff->familyRelations()
+            ->select('staff_family_relations.*')
+            ->join('staff_family_members', 'staff_family_relations.family_member_id', '=', 'staff_family_members.id')
             ->with([
                 'familyMember' => function ($q) {
                     $q->withCount('relations')->with(['educationLevel', 'linkedStaff']);
                 },
                 'documents.category',
             ])
-            ->orderByRaw("FIELD(relationship, 'husband', 'wife', 'child', 'other')")
+            ->orderBy('staff_family_members.name', 'asc')
             ->paginate(10);
 
         if ($request->header('HX-Request')) {
@@ -97,10 +88,6 @@ class FamilyController extends Controller
 
         [$prefill, $linkToFamilyMemberId] = $this->resolvePrefillFromRequest($request);
 
-        // ?refresh=1 dikirim oleh tombol "Isi Otomatis"/"Tautkan" di
-        // _nik-check-result.blade.php - modalnya SUDAH terbuka, jadi cukup
-        // muat ulang isi form (#family-modal-content), JANGAN shell modal
-        // penuh (lihat catatan di _modal-form.blade.php).
         $view = $request->boolean('refresh')
             ? 'pages.admin.administration.family.show.partials._modal-form-content'
             : 'pages.admin.administration.family.show.partials._modal-form';
@@ -112,27 +99,12 @@ class FamilyController extends Controller
         ]);
     }
 
-    /**
-     * Endpoint dipanggil (via HTMX) saat admin selesai mengetik NIK di form.
-     * Cek ke DUA tabel:
-     * - staff_family_members : NIK ini sudah pernah didaftarkan sebagai
-     *   anggota keluarga siapa? (untuk alur Tautkan / Buat Baru)
-     * - staff_data_vault     : NIK ini ternyata NIK-nya seorang staff?
-     *   (untuk peringatan potensi tunjangan dobel, walau orang ini belum
-     *   pernah didaftarkan sebagai anggota keluarga sama sekali)
-     */
     public function checkNik(Request $request, $id)
     {
         $staff = Data::completed()->active()->findOrFail($id);
         $nik = trim((string) $request->input('nik'));
-
-        // Kalau sedang edit, jangan anggap match dengan dirinya sendiri.
         $ignoreRelationId = $request->input('ignore_relation_id');
 
-        // Dipakai partial hasil cek untuk tahu harus reload ke route
-        // create (tambah baru) atau edit (sedang mengedit relasi ini),
-        // supaya tombol "Tautkan" / "Isi Otomatis" muat ulang form yang
-        // benar lewat server, bukan menyuntik value pakai JS.
         $relation = $ignoreRelationId
             ? $staff->familyRelations()->find($ignoreRelationId)
             : null;
@@ -178,8 +150,6 @@ class FamilyController extends Controller
             $this->normalizeInput($request);
             $validated = $request->validate($this->rules(withLink: true), $this->messages());
 
-            // Data orang, hubungan, dan berkas akta disimpan dalam satu transaksi:
-            // jika berkas ditolak, data orang & hubungan ikut dibatalkan.
             $relation = DB::transaction(function () use ($request, $staff, $validated) {
                 $familyMember = $this->resolveFamilyMember($staff, $validated);
 
@@ -187,9 +157,6 @@ class FamilyController extends Controller
                     return null;
                 }
 
-                // Nama berkas akta harus mengikuti nama orang yang BENAR-BENAR tersimpan.
-                // Kalau orangnya ditautkan (bukan dibuat baru), nama dari form diabaikan
-                // oleh resolveFamilyMember(), jadi jangan dipakai untuk nama berkas.
                 $validated['name'] = $familyMember->name;
 
                 $relation = $staff->familyRelations()->create([
@@ -256,10 +223,6 @@ class FamilyController extends Controller
             $validated = $request->validate($this->rules(), $this->messages());
 
             DB::transaction(function () use ($request, $relation, $validated) {
-                // Catatan: data orang (nama/NIK/dll) ini dipakai bersama kalau
-                // family_member-nya ditautkan ke lebih dari satu staff. Mengedit
-                // dari sini akan ikut mengubah data yang dilihat staff lain juga -
-                // sudah diberi peringatan di form (lihat _modal-form-content.blade.php).
                 $relation->familyMember->update([
                     'name'               => $validated['name'],
                     'gender'             => $validated['gender'],
@@ -283,9 +246,6 @@ class FamilyController extends Controller
 
                 $this->syncAktaMeta($relation, $validated);
                 $this->storeAkta($relation, $request, $validated);
-
-                // Nama orang dipakai bersama semua staff yang menautkannya, jadi nama
-                // berkas akta di hubungan staff lain ikut disamakan.
                 $this->syncAktaNamesForMember($relation->familyMember);
             });
         } catch (ValidationException $e) {
@@ -309,8 +269,6 @@ class FamilyController extends Controller
 
     public function destroy(Request $request, $staff_id, $family_id)
     {
-        // Pastikan pegawainya masih lengkap & active (sama seperti show()).
-        // Dicek di luar try dan SEBELUM penghapusan supaya data tidak terhapus lalu 404.
         $staff = Data::completed()->active()->findOrFail($staff_id);
 
         try {
@@ -319,8 +277,6 @@ class FamilyController extends Controller
 
             $relation->delete();
 
-            // Hapus data orangnya juga HANYA kalau tidak ada staff lain
-            // yang masih menautkan orang ini.
             if ($familyMember && $familyMember->relations()->doesntExist()) {
                 $familyMember->delete();
             }
@@ -354,28 +310,6 @@ class FamilyController extends Controller
         return redirect()->route('admin.personnel.family.show', $staff_id);
     }
 
-    /*
-    |--------------------------------------------------------------------
-    | Helpers
-    |--------------------------------------------------------------------
-    */
-
-    /**
-     * Membaca query string ?link_to_family_member_id=... atau
-     * ?prefill_from_staff_nik=... lalu mengembalikan [$prefill, $linkToFamilyMemberId]
-     * untuk dipakai modal-form.blade.php mengisi field secara SERVER-SIDE
-     * (lewat atribut :value Blade), bukan lewat JavaScript yang menyuntik
-     * .value ke komponen dropdown custom (yang sering tidak update teks
-     * yang ditampilkan walau value aslinya sudah benar).
-     *
-     * - link_to_family_member_id  : dari tombol "Tautkan" - $prefill berupa
-     *   FamilyMember yang sudah ada, dan relasi baru akan memakainya
-     *   langsung (lihat resolveFamilyMember()).
-     * - prefill_from_staff_nik    : dari tombol "Isi Otomatis dari Data
-     *   Staff Ini" - $prefill berupa objek sementara (bukan model
-     *   tersimpan) hasil gabungan staff_data_vault + riwayat pendidikan
-     *   staff. Tidak menautkan apa pun, cuma mengisi form.
-     */
     private function resolvePrefillFromRequest(Request $request): array
     {
         if ($linkId = $request->query('link_to_family_member_id')) {
@@ -389,9 +323,6 @@ class FamilyController extends Controller
             $matchedStaff = $matchedVault?->staff;
 
             if ($matchedStaff) {
-                // Objek "palsu" (bukan model FamilyMember tersimpan),
-                // sengaja dibuat mirip supaya field Blade di modal-form
-                // (mis. $familyMember->name) tetap bisa dipakai apa adanya.
                 $prefill = (object) [
                     'nik'                => $vaultNik,
                     'name'               => $matchedStaff->name,
@@ -400,8 +331,6 @@ class FamilyController extends Controller
                     'birth_place'        => $matchedVault->pob,
                     'birth_date'         => $matchedVault->dob,
                     'education_level_id' => $matchedStaff->highestEducation->education_level_id ?? null,
-                    // Sengaja dikosongkan: pekerjaan staff beda konteks
-                    // dengan pekerjaan anggota keluarga, harus dipilih manual.
                     'occupation'         => null,
                     'is_studying'        => null,
                 ];
@@ -413,15 +342,6 @@ class FamilyController extends Controller
         return [null, null];
     }
 
-    /**
-     * Menentukan FamilyMember mana yang dipakai untuk relasi baru:
-     * - kalau admin memilih "Tautkan" (link_to_family_member_id terisi),
-     *   pakai FamilyMember yang sudah ada - JANGAN buat data orang baru.
-     * - kalau tidak, buat FamilyMember baru dari input form.
-     *
-     * Return null kalau staff ini ternyata SUDAH menautkan orang tersebut
-     * sebelumnya (mencegah relasi duplikat).
-     */
     private function resolveFamilyMember(Staff $staff, array $validated): ?FamilyMember
     {
         $linkId = $validated['link_to_family_member_id'] ?? null;
@@ -457,11 +377,6 @@ class FamilyController extends Controller
         return $familyMember;
     }
 
-    /**
-     * Cek apakah NIK anggota keluarga ini cocok dengan NIK seorang staff
-     * (staff_data_vault). Kalau cocok, simpan referensinya di
-     * linked_staff_id - dipakai untuk peringatan potensi tunjangan dobel.
-     */
     private function refreshLinkedStaff(FamilyMember $familyMember, ?string $nik): void
     {
         $matchedStaffId = $nik
@@ -471,11 +386,6 @@ class FamilyController extends Controller
         $familyMember->update(['linked_staff_id' => $matchedStaffId]);
     }
 
-    /**
-     * Rapikan nama (kapital, spasi, simbol) SEBELUM validasi. Wajib di sini, bukan
-     * hanya di Cast model: nama berkas akta dibentuk dari nilai input, dan
-     * validasi "required" harus menilai nilai akhirnya (";;;" menjadi kosong, ditolak).
-     */
     private function normalizeInput(Request $request): void
     {
         if (is_string($request->input('name'))) {
@@ -483,10 +393,6 @@ class FamilyController extends Controller
         }
     }
 
-    /**
-     * Aturan validasi bersama tambah & ubah (termasuk berkas akta).
-     * link_to_family_member_id hanya relevan saat tambah.
-     */
     private function rules(bool $withLink = false): array
     {
         $rules = [
@@ -526,7 +432,6 @@ class FamilyController extends Controller
         ];
     }
 
-    /** Query berkas akta (akta nikah / akta kelahiran anak) milik satu hubungan. */
     private function aktaDocuments(FamilyRelation $relation)
     {
         return $relation->documents()->whereHas(
@@ -535,10 +440,6 @@ class FamilyController extends Controller
         );
     }
 
-    /**
-     * Menghasilkan label nama dokumen secara dinamis berdasarkan kode kategori
-     * dan nama anggota keluarga (Akta Nikah [Nama] / Akta Kelahiran [Nama]).
-     */
     private function resolveDocumentName(string $code, string $familyName): string
     {
         $categoryLabel = match ($code) {
@@ -550,10 +451,6 @@ class FamilyController extends Controller
         return $categoryLabel . ' ' . trim($familyName);
     }
 
-    /**
-     * Nomor & tanggal akta yang diisi di form disalin ke berkas yang sudah ada.
-     * Status dokumen dan nama dokumen ikut diperbarui bila dikirim dari form.
-     */
     private function syncAktaMeta(FamilyRelation $relation, array $validated): void
     {
         $code = self::AKTA_CATEGORY[$validated['relationship']] ?? null;
@@ -573,10 +470,6 @@ class FamilyController extends Controller
         }
     }
 
-    /**
-     * Simpan berkas akta jika ada yang diunggah. Jenisnya mengikuti Status
-     * Hubungan; berkas lama dengan jenis yang sama dihapus lunak lalu digantikan.
-     */
     private function storeAkta(FamilyRelation $relation, Request $request, array $validated): void
     {
         if (! $request->hasFile('file')) {
@@ -607,12 +500,6 @@ class FamilyController extends Controller
         ], fn($value) => filled($value))));
     }
 
-    /**
-     * Samakan nama berkas akta di SEMUA hubungan milik orang ini. Satu orang bisa
-     * tertaut ke lebih dari satu staff, sedangkan syncAktaMeta() hanya menyentuh
-     * berkas milik hubungan yang sedang diedit. Hanya berkas yang kategorinya
-     * sesuai dengan jenis hubungannya yang diganti namanya.
-     */
     private function syncAktaNamesForMember(FamilyMember $familyMember): void
     {
         $familyMember->relations()->get()->each(function (FamilyRelation $relation) use ($familyMember) {
@@ -631,10 +518,6 @@ class FamilyController extends Controller
         });
     }
 
-    /**
-     * Respons saat validasi gagal: modal TIDAK ditutup, pesan pertama
-     * ditampilkan lewat alert (pola yang sama dengan modul master lain).
-     */
     private function respondWithValidationError(Request $request, ValidationException $e)
     {
         if ($request->header('HX-Request')) {

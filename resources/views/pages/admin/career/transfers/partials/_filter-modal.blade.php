@@ -10,6 +10,7 @@ $yearSelectOptions = collect($yearOptions ?? [])
 ->all();
 
 $statusSelectOptions = [
+['value' => 'active', 'label' => 'Masuk (Pindahan / Reaktivasi)'],
 ['value' => 'transferred', 'label' => 'Pindah'],
 ['value' => 'resigned', 'label' => 'Mengundurkan Diri'],
 ['value' => 'deceased', 'label' => 'Meninggal Dunia'],
@@ -64,6 +65,14 @@ $employmentSelectOptions = collect($employmentOptions ?? [])
                         :options="$yearSelectOptions"
                         value="{{ $year ?? '' }}"
                         placeholder="1 tahun terakhir (default)" />
+                </div>
+                <div>
+                    <label class="block text-sm text-foreground mb-2">Jenis Mutasi</label>
+                    <x-ui.select
+                        name="filter_direction"
+                        :options="[['value' => 'masuk', 'label' => 'Mutasi Masuk'], ['value' => 'keluar', 'label' => 'Mutasi Keluar']]"
+                        value="{{ $filterDirection ?? '' }}"
+                        placeholder="Masuk & Keluar" />
                 </div>
                 <div>
                     <label class="block text-sm text-foreground mb-2">Status</label>

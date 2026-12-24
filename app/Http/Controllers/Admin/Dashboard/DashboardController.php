@@ -34,7 +34,13 @@ class DashboardController extends Controller
 
         $activePositionCount = AsnPositionHistory::where('is_active', true)->count();
 
-        $mutationThisYearCount = StaffStatusHistory::whereYear('effective_date', now()->year)->count();
+        // Mutasi masuk & keluar tahun ini; pensiun dan riwayat yang ditolak tidak dihitung.
+        $mutationThisYearCount = StaffStatusHistory::whereYear('effective_date', now()->year)
+            ->whereIn('staff_id', Data::completed()->select('id'))
+            ->where('to_status', '!=', 'retired')
+            ->where(fn($q) => $q->whereNull('from_status')->orWhere('from_status', '!=', 'retired'))
+            ->where(fn($q) => $q->whereNull('verification_status')->orWhere('verification_status', '!=', 'rejected'))
+            ->count();
 
         // Satu kali hitung untuk kartu "Segera Pensiun" sekaligus daftar tunggu pensiun.
         $retirementCandidates = $this->retirementCandidates();

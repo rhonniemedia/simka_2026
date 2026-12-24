@@ -83,6 +83,44 @@ class PeriodicSalaryHistory extends Model
     }
 
     /**
+     * Alasan berkala berikutnya tidak bisa ditampilkan, atau null jika tidak ada masalah.
+     */
+    public function nextSalaryWarning(): ?string
+    {
+        if (! $this->staff) {
+            return null;
+        }
+
+        if ($this->staff->gradeHistories->isEmpty()) {
+            return 'Kepangkatan belum diinput';
+        }
+
+        if (! $this->effective_date || $this->tmt_berikut) {
+            return null;
+        }
+
+        if (! $this->staff->prior_service_period_effective_date) {
+            return 'TMT masa kerja belum diisi';
+        }
+
+        $tmt = Carbon::parse($this->effective_date)->toDateString();
+
+        $hasGradeAtTmt = $this->staff->gradeHistories->contains(
+            fn($h) => $h->effective_date && $h->effective_date->toDateString() <= $tmt
+        );
+
+        if (! $hasGradeAtTmt) {
+            return 'Belum ada kepangkatan yang berlaku pada TMT berkala ini';
+        }
+
+        if ($this->maxServiceYears() === null) {
+            return 'Batas masa kerja golongan belum diatur';
+        }
+
+        return 'Batas masa kerja golongan sudah tercapai';
+    }
+
+    /**
      * Masa kerja saat TMT berkala, tahun ke- pada SK saat ini,
      * serta TMT dan tahun ke- untuk berkala berikutnya (+2 tahun).
      * Berkala berikutnya hanya ada jika masa kerja pada berkala berikutnya

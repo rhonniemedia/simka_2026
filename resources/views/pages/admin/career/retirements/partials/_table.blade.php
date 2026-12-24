@@ -1,6 +1,5 @@
 {{-- File: resources/views/pages/admin/personnel/retirements/partials/_table.blade.php --}}
 @php
-// Tampilan badge per status pensiun.
 $stateMeta = [
 'retired' => ['label' => 'Pensiun', 'class' => 'bg-slate-100 text-slate-700', 'dot' => 'bg-slate-500'],
 'reached' => ['label' => 'Sudah mencapai batas', 'class' => 'bg-error/10 text-error', 'dot' => 'bg-error'],
@@ -15,12 +14,10 @@ $positionTypeLabels = [
 'pelaksana' => 'Pelaksana',
 ];
 
-// Format tanggal Indonesia dari DateTimeImmutable (null -> '-').
-$fmt = fn($date, $pattern = 'D MMM Y') => $date
+$fmt = fn($date, $pattern = 'D MMMM Y') => $date
 ? \Carbon\Carbon::parse($date->format('Y-m-d'))->locale('id')->isoFormat($pattern)
 : '-';
 
-// Siapkan data tampilan satu baris
 $present = function (array $r) use ($stateMeta, $positionTypeLabels, $fmt) {
 $s = $r['staff'];
 $calc = $r['calc'];
@@ -49,7 +46,6 @@ default => null,
 'editUrl' => route('admin.personnel.retirement.edit', $s->id),
 'detailUrl' => route('admin.personnel.data.detail', $s->id),
 'isRetired' => $calc['state'] === 'retired',
-// Berkas SK pensiun (bila sudah diunggah) untuk menu "Lihat SK".
 'sk' => ($s->retirementDocuments ?? collect())->first(),
 ];
 };
@@ -61,7 +57,6 @@ default => null,
     hx-swap="outerHTML"
     data-no-loader>
 
-    {{-- ============ 1. DESKTOP TABLE (lg ke atas) ============ --}}
     <div class="hidden lg:block overflow-x-auto">
         <table class="w-full text-left table-fixed">
             <thead>
@@ -84,7 +79,6 @@ default => null,
                         <div class="text-[11px] font-normal normal-case">Status | TMT</div>
                     </x-ui.sortable-th>
 
-                    {{-- Kolom yang tidak disortir tetap <th> biasa --}}
                     <th class="w-[10%] px-4 py-3 text-sm font-bold text-secondary tracking-wider">
                         Aksi
                         <div class="text-[11px] font-normal normal-case">Detil | Edit</div>
@@ -96,7 +90,6 @@ default => null,
                 @php $v = $present($r); @endphp
 
                 <tr id="row-retirement-{{ $v['staff']->id }}" class="border-b border-border hover:bg-muted/50 transition-colors">
-                    {{-- 1. Data Pegawai (30%) --}}
                     <td class="px-4 py-4 pr-6 truncate">
                         <div class="flex items-center gap-3">
                             <div class="shrink-0">
@@ -115,7 +108,6 @@ default => null,
                         </div>
                     </td>
 
-                    {{-- 2. Pensiun (30%) --}}
                     <td class="px-4 py-4 truncate">
                         <div class="text-sm font-medium text-foreground whitespace-nowrap">{{ $v['tmt'] }}</div>
                         <div class="text-xs text-secondary mt-0.5 whitespace-nowrap">
@@ -123,30 +115,38 @@ default => null,
                         </div>
                     </td>
 
-                    {{-- 3. Status (30%) --}}
                     <td class="px-4 py-4 truncate">
-                        <div>
-                            <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold whitespace-nowrap {{ $v['meta']['class'] }}">
-                                <span class="size-1.5 rounded-full {{ $v['meta']['dot'] }}"></span>
-                                {{ $v['meta']['label'] }}
+                        <div class="flex items-start gap-2.5">
+                            @if ($v['isRetired'])
+                            @if ($v['sk'])
+                            <a href="{{ route('admin.personnel.documents.preview', $v['sk']->id) }}"
+                                target="_blank" rel="noopener"
+                                title="Lihat {{ $v['sk']->category?->name ?? 'SK Pensiun' }}"
+                                class="mt-0.5 shrink-0 text-emerald-600 hover:text-emerald-700 transition-colors">
+                                <i data-lucide="file-check" class="size-4"></i>
+                            </a>
+                            @else
+                            <span title="SK belum diunggah" class="mt-0.5 shrink-0 text-amber-500">
+                                <i data-lucide="file-x" class="size-4"></i>
                             </span>
+                            @endif
+                            @else
+                            <span class="mt-0.5 shrink-0 text-emerald-600">
+                                <i data-lucide="shield-check" class="size-4"></i>
+                            </span>
+                            @endif
+
+                            <div class="min-w-0">
+                                <div class="text-sm font-medium text-foreground whitespace-nowrap">
+                                    {{ $v['meta']['label'] }}
+                                </div>
+                                <div class="text-xs text-secondary mt-0.5 truncate whitespace-nowrap">
+                                    {{ $v['note'] ?? $v['tmt'] }}
+                                </div>
+                            </div>
                         </div>
-                        <div class="text-[11px] text-secondary mt-1.5 whitespace-nowrap">
-                            {{ $v['note'] ?? $v['tmt'] }}
-                        </div>
-                        @if ($v['calc']['state'] === 'retired')
-                        @forelse ($v['docs'] as $doc)
-                        <a href="{{ route('admin.personnel.documents.preview', $doc->id) }}" target="_blank" rel="noopener"
-                            class="mt-1.5 flex items-center gap-1 text-[11px] font-medium text-blue-600 hover:underline whitespace-nowrap">
-                            <i data-lucide="file-text" class="size-3"></i> Lihat {{ $doc->category?->name ?? 'SK Pensiun' }}
-                        </a>
-                        @empty
-                        <p class="mt-1.5 flex items-center gap-1 text-[11px] text-amber-600 whitespace-nowrap"><i data-lucide="file-x" class="size-3"></i> SK belum diunggah</p>
-                        @endforelse
-                        @endif
                     </td>
 
-                    {{-- 4. Aksi (14%) --}}
                     <td class="px-4 py-4 min-w-[120px]">
                         @if ($v['canProcess'] || $v['isRetired'])
                         <div x-data="{
@@ -215,7 +215,6 @@ default => null,
                                     <i data-lucide="file-pen-line" class="size-4 text-secondary pointer-events-none"></i> Edit Data
                                 </button>
 
-                                {{-- Hapus belum tersedia: sengaja dinonaktifkan --}}
                                 <button type="button" disabled aria-disabled="true" title="Fitur hapus belum tersedia"
                                     class="flex items-center gap-2 mx-2 px-3 py-2 rounded-lg text-sm text-red-600 opacity-40 cursor-not-allowed text-left">
                                     <i data-lucide="trash-2" class="size-4 pointer-events-none"></i> Hapus Data
@@ -246,7 +245,6 @@ default => null,
         </table>
     </div>
 
-    {{-- ============ 2. MOBILE CARDS (di bawah lg) ============ --}}
     <div class="lg:hidden divide-y divide-border border-y border-border bg-white -mx-5 mb-5 mt-2">
         @forelse ($rows as $r)
         @php $v = $present($r); @endphp
@@ -264,10 +262,26 @@ default => null,
                             </p>
                         </div>
 
-                        <span class="shrink-0 inline-flex items-center gap-1.5 px-2 py-1 rounded-md text-[10px] font-bold {{ $v['meta']['class'] }}">
-                            <span class="size-1.5 rounded-full {{ $v['meta']['dot'] }}"></span>
-                            {{ $v['meta']['label'] }}
-                        </span>
+                        <div class="shrink-0 flex items-center gap-1.5">
+                            @if ($v['isRetired'])
+                            @if ($v['sk'])
+                            <a href="{{ route('admin.personnel.documents.preview', $v['sk']->id) }}"
+                                target="_blank" rel="noopener"
+                                title="Lihat {{ $v['sk']->category?->name ?? 'SK Pensiun' }}"
+                                class="inline-flex items-center text-emerald-600 hover:text-emerald-700">
+                                <i data-lucide="file-check" class="size-4"></i>
+                            </a>
+                            @else
+                            <span title="SK belum diunggah" class="inline-flex items-center text-amber-500">
+                                <i data-lucide="file-x" class="size-4"></i>
+                            </span>
+                            @endif
+                            @endif
+                            <span class="inline-flex items-center gap-1.5 px-2 py-1 rounded-md text-[10px] font-bold {{ $v['meta']['class'] }}">
+                                <span class="size-1.5 rounded-full {{ $v['meta']['dot'] }}"></span>
+                                {{ $v['meta']['label'] }}
+                            </span>
+                        </div>
                     </div>
 
                     <div class="mt-3 border-t border-b border-border divide-y divide-border text-xs">
@@ -281,19 +295,6 @@ default => null,
                             </p>
                         </div>
                     </div>
-
-                    @if ($v['calc']['state'] === 'retired')
-                    <div class="mt-2 text-xs">
-                        @forelse ($v['docs'] as $doc)
-                        <a href="{{ route('admin.personnel.documents.preview', $doc->id) }}" target="_blank" rel="noopener"
-                            class="flex items-center gap-1 font-medium text-blue-600 hover:underline">
-                            <i data-lucide="file-text" class="size-3"></i> Lihat {{ $doc->category?->name ?? 'SK Pensiun' }}
-                        </a>
-                        @empty
-                        <p class="flex items-center gap-1 text-amber-600"><i data-lucide="file-x" class="size-3"></i> SK belum diunggah</p>
-                        @endforelse
-                    </div>
-                    @endif
 
                     @if ($v['canProcess'] || $v['isRetired'])
                     <div class="mt-3 flex items-center justify-end gap-2 border-t border-border pt-3">
@@ -358,7 +359,6 @@ default => null,
         @endforelse
     </div>
 
-    {{-- Memanggil komponen pagination --}}
     <x-ui.pagination :paginator="$rows" hxTarget="#retirement-container" />
 
     <script>

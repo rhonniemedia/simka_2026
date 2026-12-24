@@ -61,55 +61,47 @@ class TransferController extends Controller
         $search = trim((string)$request->input('search', ''));
         $hasSearch = $search !== '';
         // Escape wildcard LIKE (\, %, _) agar input pengguna dicari apa adanya.
-        $like = '\%' . str_replace(['\\', '\%', '_'], ['\\\\', '\\%', '\\_'], $search) . '%';
+        $like = '%' . str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $search) . '%';
 
         $year = $request->input('year');
+        $filterDirection = $request->input('filter_direction');
         $filterStatus = $request->input('filter_status');
         $filterEmploymentStatus = $request->input('filter_employment_status');
 
-        $query = Data::completed()
-            ->with(['vault'])
-            ->whereIn('status', self::OUT_STATUSES)
+        $staffIds = Data::completed()
             ->when($hasSearch, fn($q) => $q->where('name', 'like', $like))
-            ->addSelect([
-                'latest_decree_number' => StaffStatusHistory::select('decree_number')
-                    ->whereColumn('staff_id', 'staff_data.id')
-                    ->whereColumn('to_status', 'staff_data.status')
-                    ->orderByDesc('effective_date')
-                    ->orderByDesc('created_at')
-                    ->limit(1),
-                'latest_note' => StaffStatusHistory::select('note')
-                    ->whereColumn('staff_id', 'staff_data.id')
-                    ->whereColumn('to_status', 'staff_data.status')
-                    ->orderByDesc('effective_date')
-                    ->orderByDesc('created_at')
-                    ->limit(1),
-            ]);
+            ->when(!empty($filterEmploymentStatus), fn($q) => $q->where('employment_id', $filterEmploymentStatus))
+            ->select('id');
 
-        if ($year === 'all') { // Tanpa batasan tahun sama sekali. } elseif (!empty($year)) {
-            $query->whereYear('status_effective_date', $year);
-        } elseif ($hasSearch) {
-            // Saat mencari tanpa memilih tahun, cari di semua periode agar pegawai
-            // yang dimutasi lebih dari 1 tahun lalu tetap ditemukan.
-        } else {
-            // Default: 1 tahun terakhir dari sekarang.
-            $query->where('status_effective_date', '>=', now()->subYear()->startOfDay());
+        $query = $this->mutationQuery()
+            ->with('documents.category')
+            ->whereIn('staff_id', $staffIds);
+
+        if ($year === 'all') {
+            // Tanpa batasan tahun sama sekali.
+        } elseif (!empty($year)) {
+            $query->whereYear('effective_date', $year);
+        } elseif (!$hasSearch) {
+            // Default: 1 tahun terakhir. Saat mencari, semua periode ikut dicari.
+            $query->where('effective_date', '>=', now()->subYear()->startOfDay());
+        }
+
+        if ($filterDirection === 'masuk') {
+            $query->where('to_status', 'active');
+        } elseif ($filterDirection === 'keluar') {
+            $query->whereIn('to_status', self::OUT_STATUSES);
         }
 
         if (!empty($filterStatus)) {
-            $query->where('status', $filterStatus);
+            $query->where('to_status', $filterStatus);
         }
 
-        if (!empty($filterEmploymentStatus)) {
-            $query->where('employment_id', $filterEmploymentStatus);
-        }
-
-        $staffList = $query->orderByDesc('status_effective_date')->paginate(10)
+        $staffList = $query->orderByDesc('effective_date')->orderByDesc('created_at')->paginate(10)
             ->withPath(route('admin.personnel.mutation.index'))
             ->withQueryString();
 
-        // Berkas SK dari peristiwa status terakhir tiap pegawai di halaman ini
-        $this->attachLatestDocuments($staffList);
+        // Tiap baris = satu peristiwa mutasi; tempelkan data pegawai & izin edit.
+        $this->attachStaff($staffList);
 
         // Partial hanya untuk request htmx biasa. Restore riwayat (tombol Back/Forward)
         // harus mendapat halaman penuh.
@@ -119,17 +111,11 @@ class TransferController extends Controller
                 ->header('Vary', 'HX-Request');
         }
 
-        // Daftar tahun untuk dropdown filter: dari tahun status_effective_date
-        // tertua yang tercatat (kelompok status "keluar") sampai tahun ini.
-        $earliestYear = Data::completed()
-            ->whereIn('status', self::OUT_STATUSES)
-            ->whereNotNull('status_effective_date')
-            ->min(DB::raw('YEAR(status_effective_date)'));
+        // Daftar tahun untuk dropdown filter: dari tahun mutasi tertua sampai tahun ini.
+        $earliestDate = $this->mutationQuery()->min('effective_date');
+        $earliestYear = $earliestDate ? (int) substr((string) $earliestDate, 0, 4) : (int) now()->year;
 
-        $yearOptions = array_merge(
-            ['all'],
-            range((int) now()->year, (int) ($earliestYear ?: now()->year))
-        );
+        $yearOptions = array_merge(['all'], range((int) now()->year, $earliestYear));
 
         $employmentOptions = EmploymentStatus::where('is_asn', true)
             ->orderBy('code')
@@ -139,6 +125,7 @@ class TransferController extends Controller
             'staffList',
             'search',
             'year',
+            'filterDirection',
             'filterStatus',
             'filterEmploymentStatus',
             'yearOptions',
@@ -305,7 +292,12 @@ class TransferController extends Controller
                 if ($request->hasFile('file')) {
                     $oldDocuments = $history->documents;
 
-                    $history->attachDocument($request->file('file'), self::SK_CATEGORY[$history->to_status]);
+                    // Pindahan (aktif -> aktif) memakai kategori SK Mutasi.
+                    $category = $history->from_status === 'active' && $history->to_status === 'active'
+                        ? self::SK_CATEGORY['transferred']
+                        : self::SK_CATEGORY[$history->to_status];
+
+                    $history->attachDocument($request->file('file'), $category);
 
                     $oldDocuments->each->delete();
                 }
@@ -332,16 +324,19 @@ class TransferController extends Controller
     /** Riwayat status terakhir yang sesuai status pegawai saat ini; null bila tidak boleh diedit di sini. */
     private function editableHistory(Data $staff): ?StaffStatusHistory
     {
-        if (! in_array($staff->status, self::OUT_STATUSES, true) || $staff->status === 'retired') {
+        if (! in_array($staff->status, [...self::OUT_STATUSES, 'active'], true)) {
             return null;
         }
 
-        return StaffStatusHistory::with('documents.category')
+        $history = StaffStatusHistory::with('documents.category')
             ->where('staff_id', $staff->id)
             ->where('to_status', $staff->status)
             ->orderByDesc('effective_date')
             ->orderByDesc('created_at')
             ->first();
+
+        // Pembatalan pensiun bukan bagian dari menu ini.
+        return $history?->from_status === 'retired' ? null : $history;
     }
 
     private function notEditableResponse()
@@ -388,22 +383,29 @@ class TransferController extends Controller
     }
 
     /**
-     * Tempelkan berkas dari peristiwa status TERAKHIR (yang to_status-nya sama
-     * dengan status pegawai saat ini) sebagai relasi 'latestStatusDocuments'.
+     * Mutasi masuk (kembali aktif) dan keluar, tanpa pensiun dan tanpa yang ditolak.
+     * Aturan ini sama dengan hitungan mutasi di dashboard.
      */
-    private function attachLatestDocuments($staffList): void
+    private function mutationQuery()
     {
-        $histories = StaffStatusHistory::with('documents.category')
-            ->whereIn('staff_id', $staffList->pluck('id'))
-            ->orderByDesc('effective_date')
-            ->orderByDesc('created_at')
+        return StaffStatusHistory::query()
+            ->whereIn('to_status', [...self::OUT_STATUSES, 'active'])
+            ->where(fn($q) => $q->whereNull('from_status')->orWhere('from_status', '!=', 'retired'))
+            ->where(fn($q) => $q->whereNull('verification_status')->orWhere('verification_status', '!=', 'rejected'));
+    }
+
+    private function attachStaff($histories): void
+    {
+        $staffList = Data::completed()->with('vault')
+            ->whereIn('id', $histories->pluck('staff_id'))
             ->get()
-            ->groupBy('staff_id');
+            ->keyBy('id');
 
-        $staffList->getCollection()->each(function ($staff) use ($histories) {
-            $latest = $histories->get($staff->id)?->first(fn($h) => $h->to_status === $staff->status);
+        $editableIds = $staffList->map(fn(Data $staff) => $this->editableHistory($staff)?->id);
 
-            $staff->setRelation('latestStatusDocuments', $latest?->documents ?? collect());
+        $histories->getCollection()->each(function ($history) use ($staffList, $editableIds) {
+            $history->setRelation('staff', $staffList->get($history->staff_id));
+            $history->is_editable = $editableIds->get($history->staff_id) === $history->id;
         });
     }
 
@@ -459,7 +461,7 @@ class TransferController extends Controller
         if ($request->header('HX-Request')) {
             // Request simpan adalah POST; pulihkan pencarian/filter/halaman dari URL halaman saat ini.
             parse_str((string) parse_url((string) $request->header('HX-Current-URL'), PHP_URL_QUERY), $current);
-            $request->merge(\Illuminate\Support\Arr::only($current, ['search', 'year', 'filter_status', 'filter_employment_status', 'page']));
+            $request->merge(\Illuminate\Support\Arr::only($current, ['search', 'year', 'filter_direction', 'filter_status', 'filter_employment_status', 'page']));
 
             $table = $this->index($request)->getContent();
 

@@ -4,6 +4,23 @@
     hx-trigger="refreshPeriodicSalaryData from:body"
     hx-swap="outerHTML">
 
+    {{-- Peringatan: ada di partial ini agar ikut diperbarui setelah simpan/hapus --}}
+    @php
+    $latest = $staff->periodicSalaries()->orderByDesc('effective_date')->orderByDesc('id')->first();
+    $latest?->setRelation('staff', $staff);
+    $warning = $staff->gradeHistories->isEmpty()
+    ? 'Kepangkatan belum diinput'
+    : $latest?->nextSalaryWarning();
+    @endphp
+    @if ($warning)
+    <div role="alert" class="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+        <p class="font-semibold">{{ $warning }}</p>
+        @if ($staff->gradeHistories->isEmpty())
+        <p class="mt-0.5">Input riwayat kepangkatan terlebih dahulu agar berkala berikutnya dapat dihitung.</p>
+        @endif
+    </div>
+    @endif
+
     {{-- ============ 1. DESKTOP TABLE (lg ke atas) ============ --}}
     <div class="hidden lg:block overflow-x-auto">
         <table class="w-full text-left border-collapse">
