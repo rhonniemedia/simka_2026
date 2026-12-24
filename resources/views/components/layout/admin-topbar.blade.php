@@ -4,7 +4,7 @@ $authStaff = $authUser?->staff;
 $authName = $authStaff->name ?? $authUser?->username ?? 'Pengguna';
 $authInitials = collect(preg_split('/\s+/', trim($authName)))->filter()->take(2)
 ->map(fn ($w) => mb_strtoupper(mb_substr($w, 0, 1)))->implode('');
-$authPhoto = $authStaff?->photo ? asset('storage/' . $authStaff->photo) : null;
+$authPhoto = $authStaff?->photo ? \Illuminate\Support\Facades\Storage::disk('r2')->url($authStaff->photo) : null;
 $authRole = $authUser?->roles()->wherePivot('app_id', config('app.core_id'))->value('user_roles.name');
 @endphp
 <div class="flex items-center justify-between w-full h-[90px] shrink-0 border-b border-border bg-white px-5 md:px-8 sticky top-0 z-50">

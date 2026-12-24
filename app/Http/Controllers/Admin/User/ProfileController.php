@@ -3,28 +3,44 @@
 namespace App\Http\Controllers\Admin\User;
 
 use App\Http\Controllers\Controller;
+use App\Models\User; // sesuaikan namespace model Anda
+use Illuminate\Filesystem\FilesystemAdapter;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\View\View;
 
 class ProfileController extends Controller
 {
-    /** Prefix view: resources/views/pages/admin/user/profile/... */
     private const VIEW = 'pages.admin.user.profile';
 
-    // ========================================================================
-    // READ
-    // ========================================================================
+    /**
+     * Cast $request->user() ke model konkret agar dikenali Intelephense.
+     */
+    private function currentUser(Request $request): User
+    {
+        /** @var User $user */
+        $user = $request->user();
+
+        return $user;
+    }
 
     public function index(Request $request)
     {
-        $user  = $request->user()->load('staff.vault');
+        $user  = $this->currentUser($request)->load('staff.vault');
         $staff = $user->staff;
 
-        // Role yang ditampilkan = role di aplikasi SIMKA ini (bukan role di aplikasi lain).
         $roleName = $user->roles()
             ->wherePivot('app_id', config('app.core_id'))
             ->value('user_roles.name');
+
+        $photoUrl = null;
+        if ($staff?->photo) {
+            /** @var FilesystemAdapter $disk */
+            $disk     = Storage::disk('r2');
+            $photoUrl = $disk->url($staff->photo);
+        }
 
         $userData = [
             'name'      => $staff->name ?? $user->username,
@@ -32,15 +48,11 @@ class ProfileController extends Controller
             'telephone' => $staff->vault->phone_number ?? null,
             'nip'       => $staff->vault->nip ?? null,
             'role'      => $roleName ? ucwords($roleName) : '-',
-            'photo'     => $staff?->photo ? asset('storage/' . $staff->photo) : null,
+            'photo'     => $photoUrl,
         ];
 
         return view(self::VIEW . '.index', compact('userData'));
     }
-
-    // ========================================================================
-    // UPDATE: FOTO
-    // ========================================================================
 
     public function uploadPhoto(Request $request)
     {
@@ -53,7 +65,8 @@ class ProfileController extends Controller
             'photo.max'      => 'Ukuran foto maksimal 1MB.',
         ]);
 
-        $staff = $request->user()->staff;
+        $user  = $this->currentUser($request);
+        $staff = $user->staff;
 
         if (! $staff) {
             return response()->json([
@@ -64,42 +77,43 @@ class ProfileController extends Controller
 
         $oldPhoto = $staff->photo;
 
-        // Folder & batas ukuran sama dengan DataController::updatePhoto (staff-photos, 1 MB).
-        // Simpan foto baru dulu; foto lama baru dihapus setelah data berhasil diperbarui.
-        $path = $request->file('photo')->store('staff-photos', 'public');
+        /** @var UploadedFile $photo */
+        $photo = $request->file('photo');
+        $path  = $photo->store('staff-profiles', 'r2');
+
         $staff->update([
             'photo'      => $path,
-            'updated_by' => $request->user()->id,
+            'updated_by' => $user->id,
         ]);
 
-        if ($oldPhoto && Storage::disk('public')->exists($oldPhoto)) {
-            Storage::disk('public')->delete($oldPhoto);
+        /** @var FilesystemAdapter $disk */
+        $disk = Storage::disk('r2');
+
+        if ($oldPhoto && $disk->exists($oldPhoto)) {
+            $disk->delete($oldPhoto);
         }
 
         return response()->json([
             'status'    => 'success',
             'message'   => 'Foto profil berhasil diperbarui.',
-            'photo_url' => asset('storage/' . $path),
+            'photo_url' => $disk->url($path),
         ]);
     }
 
-    // ========================================================================
-    // UPDATE: DATA PROFIL (nomor telepon)
-    // ========================================================================
-
     public function editData(Request $request)
     {
-        $user = $request->user()->load('staff.vault');
+        $user = $this->currentUser($request)->load('staff.vault');
 
         return view(self::VIEW . '.partials._modal-edit-data', compact('user'));
     }
 
     public function updateData(Request $request)
     {
-        $user = $request->user()->load('staff.vault');
+        $user = $this->currentUser($request)->load('staff.vault');
 
-        // Hapus spasi agar "0812 3456 7890" tetap diterima.
-        $request->merge(['telephone' => preg_replace('/\s+/', '', (string) $request->input('telephone'))]);
+        $request->merge([
+            'telephone' => preg_replace('/\s+/', '', (string) $request->input('telephone')),
+        ]);
 
         $validator = Validator::make($request->all(), [
             'telephone' => 'required|numeric|digits_between:10,15',
@@ -116,10 +130,12 @@ class ProfileController extends Controller
         });
 
         if ($validator->fails()) {
-            $request->flash(); // agar isian yang salah tidak hilang saat modal dirender ulang
+            $request->flash();
 
-            return view(self::VIEW . '.partials._modal-edit-data', compact('user'))
-                ->withErrors($validator->errors());
+            /** @var View $view */
+            $view = view(self::VIEW . '.partials._modal-edit-data', compact('user'));
+
+            return $view->withErrors($validator->errors());
         }
 
         $user->staff->vault->update([
@@ -127,28 +143,26 @@ class ProfileController extends Controller
             'updated_by'   => $user->id,
         ]);
 
-        return response('')->header('HX-Trigger', json_encode([
-            'profileUpdated' => [
-                'telephone' => $request->input('telephone'),
-                'message'   => 'Data profil berhasil diperbarui.',
-            ],
-        ]));
+        return response('', 200, [
+            'HX-Trigger' => json_encode([
+                'profileUpdated' => [
+                    'telephone' => $request->input('telephone'),
+                    'message'   => 'Data profil berhasil diperbarui.',
+                ],
+            ]),
+        ]);
     }
-
-    // ========================================================================
-    // UPDATE: KATA SANDI
-    // ========================================================================
 
     public function editPassword(Request $request)
     {
-        $user = $request->user();
+        $user = $this->currentUser($request);
 
         return view(self::VIEW . '.partials._modal-edit-password', compact('user'));
     }
 
     public function updatePassword(Request $request)
     {
-        $user = $request->user();
+        $user = $this->currentUser($request);
 
         $validator = Validator::make($request->all(), [
             'current_password' => ['required', 'current_password'],
@@ -163,18 +177,20 @@ class ProfileController extends Controller
         ]);
 
         if ($validator->fails()) {
-            // Sengaja tidak memanggil $request->flash(): kata sandi tidak boleh ikut tersimpan di session.
-            return view(self::VIEW . '.partials._modal-edit-password', compact('user'))
-                ->withErrors($validator->errors());
+            /** @var View $view */
+            $view = view(self::VIEW . '.partials._modal-edit-password', compact('user'));
+
+            return $view->withErrors($validator->errors());
         }
 
-        // Otomatis di-hash oleh cast 'password' => 'hashed' pada model User
         $user->update(['password' => $request->input('new_password')]);
 
-        return response('')->header('HX-Trigger', json_encode([
-            'passwordUpdated' => [
-                'message' => 'Kata sandi Anda berhasil diperbarui.',
-            ],
-        ]));
+        return response('', 200, [
+            'HX-Trigger' => json_encode([
+                'passwordUpdated' => [
+                    'message' => 'Kata sandi Anda berhasil diperbarui.',
+                ],
+            ]),
+        ]);
     }
 }
